@@ -128,7 +128,22 @@ just test-e2e
 
 Builds the module with the e2e apps and runs `tests/e2e/`: the curl smoke
 test, request context and response shaping, per-response CSP nonces, the
-buffer limit, and the streaming handler under a debug build.
+buffer limit, and the streaming handler under a debug build. It ends with
+`just test-bench-responses`, which checks the response-size benchmark below.
+
+### Response-size benchmark
+
+```bash
+nix run .#bench-responses     # or, in the dev shell: bash scripts/bench-responses.sh
+```
+
+Starts nginx with the production module (the `hello` and `tasks` apps) on a
+free port in a private temporary directory, prints the `/hello` and `/tasks`
+response sizes as a JSON array for `github-action-benchmark`, and stops
+nginx. The `Response Size Metrics` CI job runs it. It exits non-zero and
+prints nothing when it could not measure a response, and
+`scripts/collect-metrics.sh` does the same for every mode, so an empty result
+never reaches the benchmark store.
 
 ### All tests
 

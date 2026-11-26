@@ -274,6 +274,18 @@
             exec ${pkgs.bash}/bin/bash ${./tests/e2e}/test_e2e.sh "$@"
           ''}";
         };
+
+        # The response-size benchmark (.github/workflows/benchmark.yml):
+        # starts nginx with the production module on a free port, prints the
+        # metrics as JSON and stops it.  Fails when nothing was measured.
+        apps.bench-responses = {
+          type = "app";
+          program = "${pkgs.writeShellScript "bench-responses" ''
+            export PATH="${nginxCompat}/bin:${pkgs.curl}/bin:${pkgs.coreutils}/bin:${pkgs.gnugrep}/bin:$PATH"
+            export NGX_ISONIM_MODULE=${ngxIsOnimModule}/lib/ngx_http_isonim_module.so
+            exec ${pkgs.bash}/bin/bash ${./scripts}/bench-responses.sh "$@"
+          ''}";
+        };
       }
     );
 }

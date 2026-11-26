@@ -71,6 +71,12 @@ test-e2e: build-e2e
     bash tests/e2e/test_rpc_asan.sh
     bash tests/e2e/test_shm_asan.sh
     bash tests/e2e/test_boundary_asan.sh
+    just test-bench-responses
+
+# The response-size benchmark against a real nginx with the release module,
+# and its refusal to report an empty result (part of test-e2e)
+test-bench-responses: build
+    NGX_ISONIM_MODULE="$PWD/build/ngx_http_isonim_module.so" bash tests/test_bench_responses.sh
 
 # The isonim_rpc, shared-memory zone and Boundary channel end-to-end tests
 # against modules built with AddressSanitizer (and UBSan for the zones and

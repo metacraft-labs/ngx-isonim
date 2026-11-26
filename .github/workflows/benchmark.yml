@@ -77,29 +77,15 @@ jobs:
           trusted-public-keys: ${{ vars.ATTIC_TRUSTED_PUBLIC_KEY }}
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
-      - name: Build nginx with isonim module
-        run: nix build .#nginx-with-isonim
+      # bench-responses starts nginx with the production module on a free
+      # port, waits for it to answer and stops it again; it fails rather than
+      # print an empty result when it measured nothing, so this step cannot
+      # go green on `[ ]`.
+      - name: Collect response size metrics
+        run: nix run .#bench-responses > response-results.json
 
-      - name: Start nginx and collect response metrics
-        run: |
-          # Start nginx in background
-          nix run .#test-e2e -- --start-only &
-          NGINX_PID=$!
-
-          # Wait for nginx to be ready
-          for i in $(seq 1 30); do
-            if curl -sf http://localhost:8088/hello > /dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
-
-          # Collect response size metrics
-          nix develop --command ./scripts/collect-metrics.sh --responses > response-results.json
-
-          # Stop nginx
-          kill "$NGINX_PID" 2>/dev/null || true
-          cat response-results.json
+      - name: Show collected metrics
+        run: cat response-results.json
 
       - name: Store response size results
         if: github.ref == 'refs/heads/dev'

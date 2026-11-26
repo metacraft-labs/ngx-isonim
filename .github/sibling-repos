@@ -43,8 +43,8 @@
 # every commit message reports verified (at bd31893 `just test` failed with
 # "cannot open file: isonim/server/response_body"). nim-everywhere is the
 # revision this isonim pins.
-isonim=2f4a6dba3bc2eca2d00d5448bf1a8d9d2ab4f49e  # isonim@agents (unsentBytes, streaming data entries)
-nim-everywhere=2a41b67a6c0d41cbb55359c702f300eb2696682f  # the revision isonim 2f4a6dba pins
+isonim=d0198443081ca95693205871ae17c5d651dd3ec8  # isonim@agents (unsentBytes, streaming data entries)
+nim-everywhere=0767c5c24b592ea38256f82aeb3663513f4be9e2  # the revision isonim 2f4a6dba pins
 # scripts/build-module.sh compiles the module against ../nim-faststreams and
 # ../nim-stew (its DEFAULT_PATHS), so `just build` and `just test-e2e`
 # (.github/workflows/e2e.yml) need them on disk. The same revisions isonim's
