@@ -47,6 +47,10 @@ test:
     nim c -r tests/test_nimcache_is_worktree_local.nim
     # The module is built from the declared Nim path roots or not at all.
     bash tests/test_build_module_refuses_absent_paths.sh
+    # The IsoNim code uses no retired resource, suspense or transition API and
+    # keeps no hand-written async state (generation counters, pending flags,
+    # phase enums) that the framework's async primitive replaces.
+    nim c -r --hints:off -o:build/tests/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
 
 # Run E2E integration tests (mock mode)
 test-e2e-integration:
