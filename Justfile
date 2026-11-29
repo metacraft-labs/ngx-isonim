@@ -45,6 +45,8 @@ test:
     nim c -r -d:isNginxTest {{isonim_path}} tests/test_shm_table.nim
     nim c -r -d:isNginxTest {{isonim_path}} tests/test_boundary.nim
     nim c -r tests/test_nimcache_is_worktree_local.nim
+    # The module is built from the declared Nim path roots or not at all.
+    bash tests/test_build_module_refuses_absent_paths.sh
 
 # Run E2E integration tests (mock mode)
 test-e2e-integration:

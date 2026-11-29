@@ -66,6 +66,13 @@ Runs `scripts/build-module.sh release`, producing
 `build/ngx_http_isonim_module.so` (the Nim side plus the C module file, ORC
 memory management). Requires `$NGX_DEV_HEADERS` to point at nginx
 development headers (set automatically by the Nix dev shell).
+The Nim sources come from the sibling checkouts `../nim-faststreams`,
+`../nim-stew`, `../isonim` and `../nim-everywhere` (or the roots named by
+`$NGX_ISONIM_PATHS`), and only from them: the script refuses a root that does
+not exist and compiles with `--noNimblePath`, so a package in your nimble
+store never stands in for a missing sibling. (The upstream faststreams there
+has no `nginx` async backend, which made such a build fail with
+"Unrecognized network backend: nginx".)
 `just build-debug` builds the same module in debug mode, and
 `just build-e2e` with the apps the end-to-end tests drive.
 
