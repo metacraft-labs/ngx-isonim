@@ -42,9 +42,10 @@
 # the locks but not here builds CI against a different isonim than the one
 # every commit message reports verified (at bd31893 `just test` failed with
 # "cannot open file: isonim/server/response_body"). nim-everywhere is the
-# revision this isonim pins.
+# revision the tests ran against with this isonim (isonim itself pins a
+# later one, cc97d76a).
 isonim=7e3beb70b6414d1c9f25dacda121f2d75c137670  # isonim@agents (async primitive, owned roots)
-nim-everywhere=345c002480e725062cae081999e85e06cc1ade3e  # the revision isonim 933acf79 pins
+nim-everywhere=345c002480e725062cae081999e85e06cc1ade3e  # the revision the tests ran against
 # scripts/build-module.sh compiles the module against ../nim-faststreams and
 # ../nim-stew (its DEFAULT_PATHS), so `just build` and `just test-e2e`
 # (.github/workflows/e2e.yml) need them on disk. The same revisions isonim's
