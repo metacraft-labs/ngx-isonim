@@ -43,7 +43,7 @@
 # every commit message reports verified (at bd31893 `just test` failed with
 # "cannot open file: isonim/server/response_body"). nim-everywhere is the
 # revision this isonim pins.
-isonim=933acf79228bce3d29b61dec057612ad2e2dd378  # isonim@agents (async primitive, owned roots)
+isonim=7e3beb70b6414d1c9f25dacda121f2d75c137670  # isonim@agents (async primitive, owned roots)
 nim-everywhere=345c002480e725062cae081999e85e06cc1ade3e  # the revision isonim 933acf79 pins
 # scripts/build-module.sh compiles the module against ../nim-faststreams and
 # ../nim-stew (its DEFAULT_PATHS), so `just build` and `just test-e2e`
