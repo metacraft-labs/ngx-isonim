@@ -11,10 +11,17 @@
 ## pending flag said, and a superseded answer is dropped by the primitive,
 ## so no caller counts loads to recognise a stale answer.
 ##
-## NOT RETIRED: the streaming renderer's out-of-order boundaries
-## (`ssrSuspense` / `resolveBoundary` of `isonim/ssr/streaming`), which the
-## streaming apps and their tests use, and the word "Suspense" in comments
-## that describe them. Neither is in `RetiredIdents`.
+## NOT RETIRED (yet): the streaming renderer's hand-filled out-of-order
+## boundaries (`ssrSuspense` / `resolveBoundary` of `isonim/ssr/streaming`),
+## and the word "Suspense" in comments that describe them. Neither is in
+## `RetiredIdents`. IsoNim documents `streamLoading` / `finishStream` as
+## their successor, and content that must hydrate is streamed with those
+## (the `stream_loading` end-to-end app). The `suspense` end-to-end app keeps
+## the old pair because its tests drive the synchronous streaming renderer,
+## which returns before the event loop turns, so a `streamLoading` boundary
+## in it could never answer after the shell. If IsoNim retires the pair,
+## both names move into `RetiredIdents` and that app writes its late part
+## with plain flushes.
 ##
 ## WHAT THIS CHECKS, over the checkout's own Nim sources (`*.nim`, `*.nims`,
 ## `*.nimble`), tests included:
