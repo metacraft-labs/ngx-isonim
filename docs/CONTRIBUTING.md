@@ -135,7 +135,11 @@ just test-e2e
 
 Builds the module with the e2e apps and runs `tests/e2e/`: the curl smoke
 test, request context and response shaping, per-response CSP nonces, the
-buffer limit, and the streaming handler under a debug build. It ends with
+buffer limit, the streaming handler under a debug build, and a streamed
+loading boundary hydrated in Chromium (`test_stream_loading_browser.nim`: its
+browser, Playwright's library and the matching Chromium build, comes from the
+flake's `e2e-browser` output, which it builds on first use, or from
+`NGX_ISONIM_E2E_BROWSER`). It ends with
 `just test-bench-responses`, which checks the response-size benchmark below.
 
 ### Response-size benchmark
@@ -307,6 +311,40 @@ registerStreamingApp("my_stream", proc(req: SsrRequest; resp: SsrResponse;
   sr.ctx.resolveBoundary("b1", "<p>later</p>")
 )
 ```
+
+A boundary filled that way is not hydrated: the client builds its content
+anew. Content that must hydrate is streamed with IsoNim's `streamLoading`, a
+loading boundary over async values: the shell carries its fallback, and when
+the values answer on the server the content follows in a later chunk, keyed
+as the shell would have keyed it, with the answers the client needs (an
+`AnswerRecorder` around the page's services); `finishStream` ends what is
+still waiting. The values answer on the worker's event loop after the shell
+has been sent, so such a page is an async app (`registerAsyncApp`, served at
+an `isonim_rpc` location), which can wait for them:
+
+```nim
+registerAsyncApp("my_streamed", proc(ctx: RequestContext): Future[void] {.async.} =
+  let rec = newAnswerRecorder()
+  let done = newFuture[void]("boundaries")
+  var sr: StreamResult
+  createRoot proc(dispose: proc()) =
+    let user = createAsync(proc(): string = "me", rec.record("user", loadUser))
+    sr = renderToStream(proc(sc: StreamContext): string =
+      generateHydrationScript(nonce = ctx.response.cspNonce) & userPage(sc, user),
+      ctx.bodyWriter.outputStream,
+      StreamOptions(nonce: ctx.response.cspNonce, answers: rec,
+                    onCompleteAll: proc() = done.complete()))
+  discard await withTimeout(done, 5000)
+  sr.ctx.finishStream()
+)
+```
+
+`userPage` writes the boundary where its markup goes, inside its `ui:`
+block (`raw sc.streamLoading(userView(user), spinner)`), so that it takes its
+hydration key in document order. The client hydrates it with the same markup, its services wrapped by an
+`AnswerReplay` (built with `-d:isonimHydrateAnswers`). The `stream_loading`
+app in `tests/e2e/apps/` is a complete example, hydrated by
+`tests/e2e/browser/stream_loading_client.nim`.
 
 `routedApp(routes)` (src/ssr_router.nim) selects the component from the
 request path with IsoNim's SSR router and answers unknown paths with 404.

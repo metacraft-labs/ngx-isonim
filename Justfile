@@ -68,7 +68,7 @@ test-e2e: build-e2e
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
     bash tests/e2e/test_e2e.sh
-    for t in test_request_context test_csp_nonce test_max_buffer_size test_rpc test_async_streaming test_long_stream test_shm_zone test_worker_start test_single_process test_reload_inflight; do
+    for t in test_request_context test_csp_nonce test_max_buffer_size test_rpc test_async_streaming test_long_stream test_shm_zone test_worker_start test_single_process test_reload_inflight test_stream_loading_browser; do
       nim c -r --hints:off -o:build/e2e/$t tests/e2e/$t.nim
     done
     nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
@@ -99,6 +99,16 @@ test-e2e-streaming: build-e2e
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
     nim c -r --hints:off -o:build/e2e/test_async_streaming tests/e2e/test_async_streaming.nim
+
+# A loading boundary streamed after the shell and hydrated in Chromium
+# (Playwright's library), with its negative controls and its mutant; part of
+# test-e2e.  The browser comes from the flake's e2e-browser output, or from
+# NGX_ISONIM_E2E_BROWSER when that names a built one.
+test-e2e-stream-loading: build-e2e
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
+    nim c -r --hints:off -o:build/e2e/test_stream_loading_browser tests/e2e/test_stream_loading_browser.nim
 
 # The long-lived streamed responses alone (bounded memory, the per-buffer
 # limit, unsentBytes; with their mutants; part of test-e2e)

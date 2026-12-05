@@ -24,6 +24,9 @@
 ##   (test_async_streaming.nim).
 ## * the background task and the app `start_test` of start_app.nim
 ##   (test_worker_start.nim).
+## * `stream_loading` of stream_loading_app.nim: a loading boundary streamed
+##   after the shell and hydrated in a browser
+##   (test_stream_loading_browser.nim).
 
 import std/[json, base64, strutils, monotimes, times]
 import ../../../src/app_registry
@@ -35,6 +38,7 @@ import shm_app
 import boundary_app
 import stream_app
 import start_app
+import stream_loading_app
 
 proc echoJson(req: SsrRequest): string =
   ## The request as the renderer saw it.
@@ -104,6 +108,7 @@ proc registerE2eApps*() =
   registerBoundaryApps()
   registerStreamApps()
   registerStartApps()
+  registerStreamLoadingApps()
 
   registerApp("echo", proc(req: SsrRequest; resp: SsrResponse): string =
     shape(req, resp)
