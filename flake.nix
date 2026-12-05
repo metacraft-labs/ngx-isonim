@@ -67,6 +67,18 @@
           configureFlags = builtins.filter (f: f != "--with-http_v2_module") (old.configureFlags or [ ]);
         });
 
+        # The browser of the end-to-end hydration test
+        # (tests/e2e/test_stream_loading_browser.nim): node, Playwright's
+        # library (playwright-core) and the Chromium build nixpkgs packages
+        # for that Playwright version, so the two always match.  Built only
+        # when that test asks for it, never by the dev shell.
+        e2eBrowser = pkgs.runCommand "ngx-isonim-e2e-browser" { } ''
+          mkdir -p $out/bin $out/lib
+          ln -s ${pkgs.nodejs}/bin/node $out/bin/node
+          ln -s ${pkgs.playwright-driver} $out/lib/playwright-core
+          ln -s ${pkgs.playwright-driver.browsers-chromium} $out/browsers
+        '';
+
         # Configured nginx headers derived from the compat build.
         nginxDevHeaders = pkgs.callPackage ./nix/nginx-dev-headers.nix {
           nginx = nginxCompat;
@@ -263,6 +275,7 @@
           nginx-with-isonim = nginxWithIsonim;
           nginx-baseline = nginxBaseline;
           nginx-no-http2 = nginxCompatNoHttp2;
+          e2e-browser = e2eBrowser;
           default = ngxIsOnimModule;
         };
 
