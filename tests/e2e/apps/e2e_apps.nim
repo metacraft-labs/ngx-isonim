@@ -16,6 +16,8 @@
 ##   that raises (test_e2e.sh).
 ## * the server functions and the async app `rpc_echo` of rpc_app.nim
 ##   (test_rpc.nim).
+## * the server functions of timer_app.nim, which time std/asyncdispatch
+##   timers in the worker (test_event_loop_timer.nim).
 ## * the shared-memory zone apps `shm_test` and `shm_undeclared` of
 ##   shm_app.nim (test_shm_zone.nim).
 ## * the Boundary channel app `boundary_test` of boundary_app.nim
@@ -34,6 +36,7 @@ import ../../../src/ssr_router
 import isonim/ssr/streaming
 import async_app
 import rpc_app
+import timer_app
 import shm_app
 import boundary_app
 import stream_app

@@ -1152,8 +1152,25 @@ ngx_http_isonim_pump_handler(ngx_event_t *ev)
     nim_async_pump();
 }
 
-/* Arms the timer that runs Nim's event loop in msec milliseconds
- * (re-arming replaces it); a negative msec cancels it. */
+/* Arms the timer that runs Nim's event loop in msec milliseconds (0: on
+ * the event loop's next turn), replacing the expiry it had; a negative
+ * msec cancels it.
+ *
+ * ngx_add_timer alone does not replace an armed timer's expiry: nginx
+ * keeps the old one when the new one is less than NGX_TIMER_LAZY_DELAY
+ * (300 ms) away from it, which saves tree operations for timeouts that
+ * need no precision (ngx_event_add_timer in src/event/ngx_event_timer.h,
+ * https://github.com/nginx/nginx/blob/release-1.28.3/src/event/ngx_event_timer.h).
+ * Here the expiry is when a Nim timer is due.  nginx disarms a timer
+ * before running its handler, so a pump that the timer started arms it
+ * afresh; a pump started by anything else (the dispatcher's descriptor,
+ * nim_handle_rpc, the rpc timeout, a Boundary handler) finds it still
+ * armed, for the Nim timer that was due first until then.  When that pump
+ * leaves a Nim timer due sooner, or work for the next turn, less than
+ * 300 ms before the armed expiry, ngx_add_timer would keep the old expiry
+ * and that Nim timer (sleepAsync, withTimeout) would run up to 300 ms
+ * late.  So the armed timer is removed first, and the expiry is always
+ * the one asked for (tests/e2e/test_event_loop_timer.nim). */
 void
 ngx_http_isonim_async_arm(ngx_int_t msec)
 {
@@ -1165,13 +1182,12 @@ ngx_http_isonim_async_arm(ngx_int_t msec)
         /* Never keeps a gracefully exiting worker alive. */
         ev->cancelable = 1;
     }
-    if (msec < 0) {
-        if (ev->timer_set) {
-            ngx_del_timer(ev);
-        }
-        return;
+    if (ev->timer_set) {
+        ngx_del_timer(ev);
     }
-    ngx_add_timer(ev, (ngx_msec_t) msec);
+    if (msec >= 0) {
+        ngx_add_timer(ev, (ngx_msec_t) msec);
+    }
 }
 
 /* Watches Nim's dispatcher descriptor (an epoll fd, readable whenever a
