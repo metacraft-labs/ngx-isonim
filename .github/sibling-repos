@@ -44,8 +44,8 @@
 # "cannot open file: isonim/server/response_body"). nim-everywhere is the
 # revision the tests ran against with this isonim, which is also the one
 # this isonim's flake.lock pins.
-isonim=2a1f21dc08c5d7373f99a6ec3833cf2a11ada903  # isonim@agents (async primitive, owned roots, streamed loading boundaries)
-nim-everywhere=6a8a86bdcb01a75eb2fd36fa5751ba4edb29e01e  # the revision the tests ran against
+isonim=5e659958e9db849e11265a4fe2dd95c4b71e7205  # isonim@agents (server values for server-rendered pages, answers settled on return recorded at once, split effects, ARC/ORC lifetime fixes)
+nim-everywhere=65bc80e60f75d3f024f80e7c93672d35329c75de  # the revision the tests ran against
 # scripts/build-module.sh compiles the module against ../nim-faststreams and
 # ../nim-stew (its DEFAULT_PATHS), so `just build` and `just test-e2e`
 # (.github/workflows/e2e.yml) need them on disk. The same revisions isonim's
