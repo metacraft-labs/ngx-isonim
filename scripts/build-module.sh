@@ -47,6 +47,25 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEFAULT_PATHS="${ROOT}/../nim-faststreams:${ROOT}/../nim-stew:${ROOT}/../isonim/src:${ROOT}/../nim-everywhere/src"
 IFS=':' read -r -a NIM_PATHS <<<"${NGX_ISONIM_PATHS:-${DEFAULT_PATHS}}"
 
+# Every root must exist, and the compile below passes --noNimblePath, so the
+# module is built from exactly these trees or not at all.  Nim does not fail
+# on a --path that does not exist: it resolves the import from the user's
+# nimble store instead.  For faststreams that is the upstream package, which
+# has no `nginx` async backend (the fork at nim-faststreams adds it), so a
+# workspace without the sibling failed deep in the compile with
+# "Unrecognized network backend: nginx", or, with an older store, with a
+# missing stew module; and a store that happened to hold a compatible copy
+# would have built the module from code no lock names.
+# (tests/test_build_module_refuses_absent_paths.sh)
+for p in "${NIM_PATHS[@]}"; do
+  if [ ! -d "${p}" ]; then
+    echo "build-module.sh: the Nim path root '${p}' does not exist." >&2
+    echo "  Check out the sibling it names (nim-faststreams, nim-stew, isonim," >&2
+    echo "  nim-everywhere) or point NGX_ISONIM_PATHS at it." >&2
+    exit 2
+  fi
+done
+
 NIMCACHE="${NGX_ISONIM_NIMCACHE:-${ROOT}/.nimcache/module-${MODE}}"
 
 case "${MODE}" in
@@ -135,6 +154,7 @@ nim c \
   -d:asyncBackend=nginx \
   -d:isServer \
   -d:useFaststreams \
+  --noNimblePath \
   "${NIM_PATH_FLAGS[@]}" \
   --passC:-fPIC \
   "${NIM_EXTRA_PASSC[@]}" \

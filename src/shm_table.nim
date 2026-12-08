@@ -1,8 +1,7 @@
 ## shm_table.nim
 ##
 ## Node-wide state for applications: a key/value table in an nginx
-## shared-memory zone, shared by every worker of one nginx
-## (spec/isonim-nginx.md, "Shared-Memory Zones for Applications").
+## shared-memory zone, shared by every worker of one nginx.
 ##
 ## A zone is declared in the nginx configuration, in the `http` block:
 ##

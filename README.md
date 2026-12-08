@@ -79,6 +79,15 @@ location /api/v1/rpc/ {
     isonim_rpc_max_body_size 1m;      # default 1m; larger bodies get 413
     isonim_rpc_timeout 60s;           # default 60s; then 504
 }
+# A long-lived response (a stream): no overall timeout, but its header is
+# bounded, and a reload's old worker answers it before exiting.
+location = /api/v1/stream {
+    isonim_rpc on;
+    isonim_rpc_app app;
+    isonim_rpc_timeout 0;             # 0 = none
+    isonim_rpc_header_timeout 30s;    # only with isonim_rpc_timeout 0; default 60s;
+                                      # no header by then: 504
+}
 location / {
     isonim_rpc on;
     isonim_rpc_app forum;             # registerAsyncApp("forum", manifestApp(...))
@@ -111,11 +120,11 @@ of tooLarge, full: discard
 discard routes.incr("admitted:inst-1", 1, 0, 500)  # bounded counter
 ```
 
-An Interior service (the forum's write executor) can open channels to the
-node and receive the application's requests over them
-(`src/boundary.nim`): it sends `POST /_boundary/v1/channel` over HTTP/2 with
-its workload certificate and keeps the stream open, and keeps opening
-connections until every worker's handshake reports `min_channels`:
+An Interior service (for example, the one that executes an application's
+writes) can open channels to the node and receive the application's requests
+over them (`src/boundary.nim`): it sends `POST /_boundary/v1/channel` over
+HTTP/2 with its workload certificate and keeps the stream open, and keeps
+opening connections until every worker's handshake reports `min_channels`:
 
 ```nginx
 server {
@@ -155,4 +164,86 @@ registerApp("my_app", proc(req: SsrRequest; resp: SsrResponse): string =
   "<h1>Hello " & req.queryParam("name", "world") & "</h1>")
 ```
 
-See `isonim-specs/spec/isonim-nginx.md` for the full contract.
+## Contract
+
+What the module does with the directives above. Each module's documentation
+has the details: `src/serve.nim` (SSR locations), `src/rpc.nim` (`isonim_rpc`
+locations), `src/shm_table.nim` (zones) and `src/boundary.nim` (Boundary
+channels).
+
+### Directives
+
+| Directive | Context | Default | Meaning |
+| :--- | :--- | :--- | :--- |
+| `isonim_ssr on\|off` | location | `off` | Renders the location with `isonim_ssr_app`; `off` leaves the request to other handlers |
+| `isonim_ssr_app <name>` | location | none | The app registered as `<name>`; `nginx -t` fails when `isonim_ssr on` has none |
+| `isonim_ssr_hydration on\|off` | location | `on` | Ends the body with IsoNim's hydration bootstrap script, which carries the response's CSP nonce. At an `isonim_rpc` location the module appends nothing and passes the setting to the app |
+| `isonim_ssr_mode streaming\|buffered` | location | `streaming` | `streaming`: chunked, each flush sent at once; `buffered`: the whole body with `Content-Length` |
+| `isonim_ssr_max_buffer_size <size>` | location | `0` (none) | The largest body, hydration script included; at an `isonim_rpc` location, the largest buffer between two flushes |
+| `isonim_rpc on\|off` | location | `off` | Serves the location with the server-function registry or, with `isonim_rpc_app`, an async app. `nginx -t` fails when it shares a location with `isonim_ssr on` |
+| `isonim_rpc_app <name>` | location | none | The app registered with `registerAsyncApp`; none means the server-function registry |
+| `isonim_rpc_max_body_size <size>` | location | `1m` | Larger request bodies get `413`; `0` means no limit. nginx's `client_max_body_size` applies first |
+| `isonim_rpc_timeout <time>` | location | `60s` | A handler still running then gets `504`; `0` means none |
+| `isonim_rpc_header_timeout <time>` | location | `60s` | Only with `isonim_rpc_timeout 0`: a handler that has not sent its response header by then gets `504`; `0` means none |
+| `isonim_shm_zone <name> size=<size> [max_value=<size>]` | http | none | A shared-memory zone, bound with `shmTable("<name>")`. The name is 1 to 64 characters of `[a-z0-9_]`, the size `64k` to `4g`, `max_value` (default `4k`) at most a quarter of the size. `nginx -t` fails on anything else and on a name declared twice |
+| `isonim_boundary on\|off` | server | `off` | Makes the server a Boundary listener, where every request is a channel request. `nginx -t` fails without `ssl_verify_client on` and `isonim_boundary_peer_class` |
+| `isonim_boundary_peer_class <class>` | server | none | The only workload class accepted: 1 to 64 characters of `[a-z0-9_-]` |
+| `isonim_boundary_max_frame <size>` | server | `1m` | The largest frame either way, `1k` to `64m` |
+| `isonim_boundary_min_channels <n>` | server | `2` | The channels a peer should keep to every worker, reported in each handshake; `1` to `64` |
+
+Nested locations inherit the `isonim_ssr*` and `isonim_rpc*` directives.
+
+### Responses
+
+At an `isonim_ssr` location:
+
+- Only `GET` and `HEAD` are served (`405` otherwise); a request body is
+  discarded.
+- The response carries the renderer's status, content type, headers and
+  cookies (`200` and `text/html; charset=utf-8` when it sets none). A
+  redirect has no body; `HEAD`, `204` and `304` get the headers only.
+- The module puts the response's nonce on its own script. The
+  `Content-Security-Policy` header is the renderer's to set
+  (`resp.cspNonceSource`).
+- An unknown app, a renderer that raises, or a body over
+  `isonim_ssr_max_buffer_size` gets `500` while nothing has been sent. Once
+  a streamed response has started, the connection is closed with the chunked
+  body unterminated. Both are logged; a client that goes away ends the
+  request.
+
+At an `isonim_rpc` location:
+
+- A handler that never flushes is answered when its future completes, with
+  `Content-Length`. An async app that flushes `ctx.bodyWriter` streams: its
+  first flush sends the status and headers (chunked), each flush goes out at
+  once, and completion sends the last chunk. nginx keeps what a slow client
+  has not read yet, and the writer's `unsentBytes` reports it.
+- An unknown `isonim_rpc_app` gets `500`. A handler that raises or a buffer
+  over `isonim_ssr_max_buffer_size` gets `500` `{"error":"internal"}`, and a
+  timeout `504` `{"error":"timeout"}`, while nothing has been sent; after
+  that the connection is closed without the last chunk. All are logged. When
+  the client goes away, the handler's next write raises
+  `ClientConnectionError`.
+- On a reload, an exiting worker keeps each request until it is answered or
+  `isonim_rpc_timeout` expires. With `isonim_rpc_timeout 0` it keeps a
+  request only until its response header is sent (or
+  `isonim_rpc_header_timeout` expires); a long-lived stream then ends with
+  the old worker, and the client has to reconnect.
+
+At an `isonim_boundary` server a channel is `POST /_boundary/v1/channel` over
+HTTP/2 (`505` for HTTP/1.x; `404` for another path, `405` for another
+method). The peer's verified client certificate must carry exactly one
+workload URI SAN, `NGX_HTTP_ISONIM_SPIFFE_PREFIX` (in
+`src/ngx_http_isonim_module.c`) followed by `<app>/class/<class>/node/<node>`,
+naming the node's own app and the class `isonim_boundary_peer_class` accepts;
+otherwise the request gets `403`. The node's own certificate must carry such
+a SAN too (`500` otherwise) and must not have expired (`503`). A channel
+closes when either end's certificate expires.
+
+### Single-process mode
+
+With `master_process off`, nginx serves no request after a SIGHUP
+reconfiguration, with or without the module (`tests/e2e/test_single_process.nim`
+keeps that control); restart nginx to apply a new configuration. The module
+logs a warning once per start in this mode, and an error at each
+reconfiguration.

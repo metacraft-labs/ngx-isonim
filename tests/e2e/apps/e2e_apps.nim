@@ -16,6 +16,8 @@
 ##   that raises (test_e2e.sh).
 ## * the server functions and the async app `rpc_echo` of rpc_app.nim
 ##   (test_rpc.nim).
+## * the server functions of timer_app.nim, which time std/asyncdispatch
+##   timers in the worker (test_event_loop_timer.nim).
 ## * the shared-memory zone apps `shm_test` and `shm_undeclared` of
 ##   shm_app.nim (test_shm_zone.nim).
 ## * the Boundary channel app `boundary_test` of boundary_app.nim
@@ -24,6 +26,9 @@
 ##   (test_async_streaming.nim).
 ## * the background task and the app `start_test` of start_app.nim
 ##   (test_worker_start.nim).
+## * `stream_loading` of stream_loading_app.nim: a loading boundary streamed
+##   after the shell and hydrated in a browser
+##   (test_stream_loading_browser.nim).
 
 import std/[json, base64, strutils, monotimes, times]
 import ../../../src/app_registry
@@ -31,10 +36,12 @@ import ../../../src/ssr_router
 import isonim/ssr/streaming
 import async_app
 import rpc_app
+import timer_app
 import shm_app
 import boundary_app
 import stream_app
 import start_app
+import stream_loading_app
 
 proc echoJson(req: SsrRequest): string =
   ## The request as the renderer saw it.
@@ -104,6 +111,7 @@ proc registerE2eApps*() =
   registerBoundaryApps()
   registerStreamApps()
   registerStartApps()
+  registerStreamLoadingApps()
 
   registerApp("echo", proc(req: SsrRequest; resp: SsrResponse): string =
     shape(req, resp)

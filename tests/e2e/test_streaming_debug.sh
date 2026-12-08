@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# test_streaming_handler_default_in_debug_build (IFP-M1).
+# test_streaming_handler_default_in_debug_build: a debug build's default
+# (streaming) handler completes every response, under load and aborts.
 #
 # Builds the module in debug mode (Nim's default checks and stack traces, C
 # at -O0 -g), starts nginx WITHOUT choosing a handler (no isonim_ssr_mode,
@@ -16,7 +17,7 @@
 # 100 ms before the deferred content); no request hangs past a 5 s timeout;
 # and the worker's open file descriptor count returns to its baseline.
 #
-# The hang this guards against: until IFP-M1 the streaming path never sent
+# The hang this guards against: an earlier streaming path never sent
 # the last buffer (nor the flush flag), so nginx finished the request with
 # the chunked body unterminated and the client waited forever.  That
 # happened in debug and release builds alike.

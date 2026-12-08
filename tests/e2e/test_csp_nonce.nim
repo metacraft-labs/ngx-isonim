@@ -1,6 +1,7 @@
 ## test_csp_nonce.nim
 ##
-## test_csp_nonce_differs_per_response (IFP-M1).
+## test_csp_nonce_differs_per_response: every response gets a fresh CSP
+## nonce, the same one in its header and on its scripts.
 ##
 ## Real nginx with the real module (tests/e2e/harness.nim).  The `csp` app
 ## sets `Content-Security-Policy` with its response's nonce

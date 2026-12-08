@@ -8,7 +8,7 @@
 ## fleet of channels.  The mocking policy that covers them is stated in
 ## each test's header: the peer (h2_peer.nim) stands in for the Interior
 ## write executor, and the certificates are the test's own, made with the
-## `openssl` CLI in the format of isonim-platform-control-plane.md §8.4.
+## `openssl` CLI in the format the module reads (see `issue` below).
 
 const
   workers = 8
@@ -16,7 +16,7 @@ const
     "isonim_rpc_timeout 60s; }\n"
 
 # ---------------------------------------------------------------------------
-# Workload certificates (isonim-platform-control-plane.md §8.4)
+# Workload certificates (a URI SAN naming the app, the class and the node)
 # ---------------------------------------------------------------------------
 
 type
@@ -47,7 +47,7 @@ proc makeCa(dir, name: string): Cert =
 
 proc issue(dir, name: string; ca: Cert; app, class, node: string;
            notAfter = ""): Cert =
-  ## A workload certificate: the URI SAN of §8.4, ExtendedKeyUsage client
+  ## A workload certificate: the workload URI SAN, ExtendedKeyUsage client
   ## and server; valid for a day, or until `notAfter` (YYYYMMDDHHMMSSZ).
   result = Cert(pem: dir / name & ".pem", key: dir / name & ".key")
   let csr = dir / name & ".csr"

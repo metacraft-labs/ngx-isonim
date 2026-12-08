@@ -109,7 +109,10 @@ extern ngx_int_t nim_handle_request(
 typedef struct {
     ngx_uint_t           kind;       /* NGX_HTTP_ISONIM_CTX_RPC             */
     ngx_http_request_t  *request;
-    ngx_event_t          timeout;    /* isonim_rpc_timeout                  */
+    ngx_event_t          timeout;    /* isonim_rpc_timeout, or
+                                      * isonim_rpc_header_timeout until the
+                                      * response header is sent            */
+    ngx_flag_t           header_timer; /* `timeout` is the header timeout   */
     void                *nim_state;  /* rpc.nim's RpcState (GC_ref'd)       */
     size_t               body_limit; /* isonim_rpc_max_body_size; 0 = none  */
     off_t                body_read;  /* body bytes seen by the body filter  */
@@ -117,7 +120,7 @@ typedef struct {
      * bytes live outside the request pool (ngx_alloc) and are freed as
      * soon as nginx has written them (ngx_http_isonim_rpc_reclaim), so a
      * response streamed for hours holds only what the client has not read
-     * yet (spec/isonim-nginx.md, "Backpressure"). */
+     * yet. */
     ngx_chain_t         *out_busy;
     ngx_chain_t        **out_busy_tail;
     ngx_chain_t         *out_free;   /* emptied links and bufs, reused       */
@@ -131,8 +134,9 @@ extern void nim_handle_rpc(
     const u_char *body, size_t body_len,
     const u_char *app_name, size_t app_name_len,
     ngx_int_t hydration, size_t max_buffer_size);
-/* rpc.nim: isonim_rpc_timeout expired. */
-extern void nim_rpc_timeout(void *nim_state);
+/* rpc.nim: isonim_rpc_timeout expired, or (header != 0)
+ * isonim_rpc_header_timeout before the response header. */
+extern void nim_rpc_timeout(void *nim_state, ngx_int_t header);
 /* rpc.nim: the request pool is being destroyed; drop the state. */
 extern void nim_rpc_released(void *nim_state);
 /* async_loop.nim: run what is ready on Nim's event loop. */
@@ -167,6 +171,7 @@ typedef struct {
     ngx_str_t   rpc_app;            /* "" = the server-function registry   */
     size_t      rpc_max_body_size;  /* 0 = unlimited                       */
     ngx_msec_t  rpc_timeout;        /* 0 = none                            */
+    ngx_msec_t  rpc_header_timeout; /* without rpc_timeout; 0 = none       */
 } ngx_http_isonim_loc_conf_t;
 
 /* ------------------------------------------------------------------ */
@@ -189,7 +194,6 @@ typedef struct {
 
 /* ------------------------------------------------------------------ */
 /* Server configuration: Interior-opened Boundary channels.            */
-/* spec/isonim-nginx.md, "Interior-Opened Boundary Channels".          */
 /* ------------------------------------------------------------------ */
 
 typedef struct {
@@ -208,7 +212,8 @@ typedef struct {
 /* The per-slot counts: one ngx_atomic_t per possible worker. */
 #define NGX_HTTP_ISONIM_BOUNDARY_MAX_SLOTS         NGX_MAX_PROCESSES
 
-/* spec/isonim-nginx.md, "Shared-Memory Zones for Applications". */
+/* isonim_shm_zone: the longest name, the size range, the default
+ * max_value. */
 #define NGX_HTTP_ISONIM_SHM_NAME_MAX       64
 #define NGX_HTTP_ISONIM_SHM_MIN_SIZE       (64 * 1024)
 #define NGX_HTTP_ISONIM_SHM_MAX_SIZE       ((off_t) 4 * 1024 * 1024 * 1024)
@@ -318,6 +323,18 @@ static ngx_command_t ngx_http_isonim_commands[] = {
       offsetof(ngx_http_isonim_loc_conf_t, rpc_timeout),
       NULL },
 
+    /* nginx time; only where isonim_rpc_timeout is 0 (a long-lived
+     * response, a stream): a handler that has not sent its response header
+     * by then gets 504.  Its timer, not cancelable, is also what keeps a
+     * gracefully exiting worker (a reload) alive until the request it holds
+     * has answered, at most this long.  0 = none. */
+    { ngx_string("isonim_rpc_header_timeout"),
+      NGX_HTTP_LOC_CONF | NGX_CONF_TAKE1,
+      ngx_conf_set_msec_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_isonim_loc_conf_t, rpc_header_timeout),
+      NULL },
+
     /* isonim_shm_zone <name> size=<size> [max_value=<size>]: a
      * shared-memory zone an application binds by name (shmTable). */
     { ngx_string("isonim_shm_zone"),
@@ -418,6 +435,7 @@ ngx_http_isonim_create_loc_conf(ngx_conf_t *cf)
     conf->rpc_enabled = NGX_CONF_UNSET;
     conf->rpc_max_body_size = NGX_CONF_UNSET_SIZE;
     conf->rpc_timeout = NGX_CONF_UNSET_MSEC;
+    conf->rpc_header_timeout = NGX_CONF_UNSET_MSEC;
     return conf;
 }
 
@@ -438,6 +456,8 @@ ngx_http_isonim_merge_loc_conf(ngx_conf_t *cf, void *parent, void *child)
     ngx_conf_merge_size_value(conf->rpc_max_body_size, prev->rpc_max_body_size,
                               1024 * 1024);
     ngx_conf_merge_msec_value(conf->rpc_timeout, prev->rpc_timeout, 60000);
+    ngx_conf_merge_msec_value(conf->rpc_header_timeout,
+                              prev->rpc_header_timeout, 60000);
 
     if (conf->enabled && conf->app_name.len == 0) {
         ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
@@ -681,6 +701,21 @@ ngx_http_isonim_send_header(ngx_http_request_t *r, ngx_uint_t status,
     }
 
     rc = ngx_http_send_header(r);
+
+    /* The header is out: isonim_rpc_header_timeout no longer applies, and
+     * from here a reload ends the response as it always did (the client
+     * reconnects). */
+    {
+        ngx_http_isonim_rpc_ctx_t  *ctx = ngx_http_get_module_ctx(r, ngx_http_isonim_module);
+
+        if (ctx != NULL && ctx->kind == NGX_HTTP_ISONIM_CTX_RPC && ctx->header_timer) {
+            if (ctx->timeout.timer_set) {
+                ngx_del_timer(&ctx->timeout);
+            }
+            ctx->header_timer = 0;
+        }
+    }
+
     if (rc == NGX_ERROR || rc > NGX_OK) return rc;
     if (r->header_only) return NGX_DONE;
     return rc;
@@ -891,7 +926,7 @@ ngx_http_isonim_rpc_timeout_handler(ngx_event_t *ev)
     ngx_http_isonim_rpc_ctx_t  *ctx = ev->data;
 
     if (ctx->nim_state != NULL) {
-        nim_rpc_timeout(ctx->nim_state);
+        nim_rpc_timeout(ctx->nim_state, ctx->header_timer);
         nim_async_pump();
     }
 }
@@ -1009,6 +1044,15 @@ ngx_http_isonim_rpc_body_handler(ngx_http_request_t *r)
 
     if (conf->rpc_timeout) {
         ngx_add_timer(&ctx->timeout, conf->rpc_timeout);
+    } else if (conf->rpc_header_timeout) {
+        /* A long-lived response (isonim_rpc_timeout 0) is still bounded
+         * until its header is sent (ngx_http_isonim_send_header removes the
+         * timer then).  Like isonim_rpc_timeout's, the timer is not
+         * cancelable: a gracefully exiting worker (a reload) stays until
+         * every request it holds has sent its header or timed out, instead
+         * of closing the connection before any response. */
+        ngx_add_timer(&ctx->timeout, conf->rpc_header_timeout);
+        ctx->header_timer = 1;
     }
 
     /* While Nim works, notice a client that closes the connection: nginx
@@ -1108,8 +1152,25 @@ ngx_http_isonim_pump_handler(ngx_event_t *ev)
     nim_async_pump();
 }
 
-/* Arms the timer that runs Nim's event loop in msec milliseconds
- * (re-arming replaces it); a negative msec cancels it. */
+/* Arms the timer that runs Nim's event loop in msec milliseconds (0: on
+ * the event loop's next turn), replacing the expiry it had; a negative
+ * msec cancels it.
+ *
+ * ngx_add_timer alone does not replace an armed timer's expiry: nginx
+ * keeps the old one when the new one is less than NGX_TIMER_LAZY_DELAY
+ * (300 ms) away from it, which saves tree operations for timeouts that
+ * need no precision (ngx_event_add_timer in src/event/ngx_event_timer.h,
+ * https://github.com/nginx/nginx/blob/release-1.28.3/src/event/ngx_event_timer.h).
+ * Here the expiry is when a Nim timer is due.  nginx disarms a timer
+ * before running its handler, so a pump that the timer started arms it
+ * afresh; a pump started by anything else (the dispatcher's descriptor,
+ * nim_handle_rpc, the rpc timeout, a Boundary handler) finds it still
+ * armed, for the Nim timer that was due first until then.  When that pump
+ * leaves a Nim timer due sooner, or work for the next turn, less than
+ * 300 ms before the armed expiry, ngx_add_timer would keep the old expiry
+ * and that Nim timer (sleepAsync, withTimeout) would run up to 300 ms
+ * late.  So the armed timer is removed first, and the expiry is always
+ * the one asked for (tests/e2e/test_event_loop_timer.nim). */
 void
 ngx_http_isonim_async_arm(ngx_int_t msec)
 {
@@ -1121,13 +1182,12 @@ ngx_http_isonim_async_arm(ngx_int_t msec)
         /* Never keeps a gracefully exiting worker alive. */
         ev->cancelable = 1;
     }
-    if (msec < 0) {
-        if (ev->timer_set) {
-            ngx_del_timer(ev);
-        }
-        return;
+    if (ev->timer_set) {
+        ngx_del_timer(ev);
     }
-    ngx_add_timer(ev, (ngx_msec_t) msec);
+    if (msec >= 0) {
+        ngx_add_timer(ev, (ngx_msec_t) msec);
+    }
 }
 
 /* Watches Nim's dispatcher descriptor (an epoll fd, readable whenever a
@@ -1244,7 +1304,7 @@ ngx_http_isonim_shm_init(ngx_shm_zone_t *shm_zone, void *data)
     return NGX_OK;
 }
 
-/* Reload rule (spec/isonim-nginx.md, "Reload").  nginx itself hands a new
+/* Reload rule (whether a zone keeps its contents).  nginx itself hands a new
  * configuration's zone the old segment when the name, the size and the
  * owning module are unchanged.  The table may keep its contents only when
  * its max_value and the module's zone layout are unchanged too: otherwise
@@ -1662,9 +1722,9 @@ ngx_http_isonim_shm_pages(void *pool, uint64_t *total, uint64_t *free_bytes)
 /* ------------------------------------------------------------------ */
 /* Interior-opened Boundary channels (isonim_boundary)                */
 /*                                                                    */
-/* spec/isonim-nginx.md, "Interior-Opened Boundary Channels".  An     */
-/* Interior peer (the forum's write executor) opens every connection  */
-/* to the node's Boundary listener and sends POST                     */
+/* An Interior peer (a service such as the one that executes an       */
+/* application's writes) opens every connection to the node's         */
+/* Boundary listener and sends POST                                   */
 /* /_boundary/v1/channel over HTTP/2.  After the peer-class check on  */
 /* its verified certificate the node answers 200 at once and keeps    */
 /* both bodies open: the node's frames travel on the response body,   */
@@ -2032,10 +2092,9 @@ ngx_http_isonim_boundary_detach(ngx_http_isonim_bch_t *ch)
 #if (NGX_HTTP_SSL)
 
 /* The workload identity of a certificate: its one URI SAN of the form
- * spiffe://isonim-platform/app/{app}/class/{class}/node/{node_id}
- * (isonim-platform-control-plane.md §8.4), split into its segments
- * (copied into `pool`).  NGX_DECLINED: no such SAN; NGX_ERROR: more than
- * one, or a malformed one. */
+ * spiffe://isonim-platform/app/{app}/class/{class}/node/{node_id},
+ * split into its segments (copied into `pool`).  NGX_DECLINED: no such
+ * SAN; NGX_ERROR: more than one, or a malformed one. */
 static ngx_int_t
 ngx_http_isonim_workload_id(X509 *cert, ngx_pool_t *pool, ngx_str_t *app,
     ngx_str_t *cls, ngx_str_t *node)
@@ -2672,7 +2731,7 @@ ngx_http_isonim_boundary_handler(ngx_http_request_t *r,
     own_left = ngx_http_isonim_cert_remaining(cert, &own_not_after);
     if (own_left <= 0) {
         /* The node serves a certificate that has expired: its renewal has
-         * not reached this worker (isonim-platform-control-plane.md §8.4,
+         * not reached this worker (renewals reach the workers by a reload,
          * the renewal signal).  A peer that verifies the node refuses it
          * at the handshake; one that did not is refused here, so no
          * channel ever runs on an expired certificate of either end. */

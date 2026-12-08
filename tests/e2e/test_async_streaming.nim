@@ -1,6 +1,6 @@
 ## test_async_streaming.nim
 ##
-## Streaming async apps at isonim_rpc locations (IFP-M30), against real
+## Streaming async apps at isonim_rpc locations, against real
 ## nginx with the real module (tests/e2e/harness.nim) and the apps of
 ## tests/e2e/apps/stream_app.nim.  One worker process, so every request
 ## below is served by the same worker.
@@ -51,8 +51,7 @@
 ##   a logged `$request_time` of 0.000; it is still printed, as a log line
 ##   only).  The bound is a latency bound, so it is reported NOT MEASURED,
 ##   never loosened, when the host is loaded (the 1-minute load average
-##   per CPU above `MaxLoadPerCpu`, sampled before and after the run; the
-##   convention of isonim-forum's tests/perf/t_boundary_budget.nim).
+##   per CPU above `MaxLoadPerCpu`, sampled before and after the run).
 ##   Negative control: the same body to a fast client arrives whole.
 ##   Falsifying mutations (each with 10 slow and 5 aborting clients, which
 ##   is enough to show the defect and halves the run): treating NGX_AGAIN as
@@ -86,7 +85,7 @@ import apps/stream_pattern
 const
   MaxLoadPerCpu = 1.0
     ## Above this 1-minute load average per CPU a latency bound measures
-    ## the host, not the module (isonim-forum tests/perf/t_boundary_budget.nim).
+    ## the host, not the module.
   TtfbBoundMs = 20.0
     ## The fast client's client-side time to first byte.
   SensitivityFactor = 10.0

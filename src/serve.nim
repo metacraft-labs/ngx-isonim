@@ -48,8 +48,7 @@ type
     limitPerBuffer*: bool
       ## `maxBufferSize` bounds each buffer between two flushes instead of
       ## the whole body (isonim_rpc locations: a streamed response may be
-      ## sent for as long as its handler writes; spec/isonim-nginx.md,
-      ## "Buffer limit").
+      ## sent for as long as its handler writes).
 
   ResponseSink* = object
     ## The transport's view of nginx.

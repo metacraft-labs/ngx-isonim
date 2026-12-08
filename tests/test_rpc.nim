@@ -9,12 +9,12 @@
 ## raising handler or server function, a server function writing to the
 ## nil body writer, an unknown or non-async app), the
 ## timeout, a request released by nginx while its handler runs, and that a
-## slow handler does not hold up another; and the streaming of async apps
-## (IFP-M30): the commit on the first flush, the chunk and last-buffer
+## slow handler does not hold up another; and the streaming of async apps:
+## the commit on the first flush, the chunk and last-buffer
 ## flags, whole responses, HEAD/204/304, failures and the size limit before
 ## and after the commit point, the timeout after it, a failed send, a
-## released request, and the body writer's lifetime; and the long-lived
-## streams of spec/isonim-nginx.md ("Backpressure", "Buffer limit"): the
+## released request, and the body writer's lifetime; and long-lived
+## streams (backpressure and the buffer limit): the
 ## limit bounds each buffer between two flushes, not the whole body, and
 ## `unsentBytes` is the unflushed bytes plus what nginx holds (the sink's
 ## `holdSent` keeps what it is sent as unsent, a client that reads nothing,
@@ -53,7 +53,7 @@ var misuseRuns = 0
 
 proc misuse(ctx: RequestContext; n: int): Future[int] {.server(auth = aPublic, csrf = csrfAnon).} =
   ## Writes to the body writer the registry never gives a server function
-  ## (isonim-nginx.md: `ctx.bodyWriter` is nil for the server-function
+  ## (the module leaves `ctx.bodyWriter` nil for the server-function
   ## registry).  IsoNim's `ResponseBody.write` raises `ValueError` on nil.
   inc misuseRuns
   registryWriterWasNil = ctx.bodyWriter.isNil
@@ -192,6 +192,18 @@ suite "isonim_rpc - timeout, release, concurrency":
     check r.response.sends.len == 1
     check "late" notin r.response.body
 
+  test "isonim_rpc_header_timeout's expiry names its own directive":
+    # The C module's timer is the header timeout where isonim_rpc_timeout
+    # is 0; its expiry calls the same timeout with `header`.
+    let r = startRpcRecorded(post(slowEchoUrl, """{"ms": 300, "s": "late"}"""))
+    sleepAsync(50).addCallback(proc() {.gcsafe.} =
+      {.cast(gcsafe).}: r.state.timeout(header = true))
+    while not r.finished: poll(10)
+    check r.response.status == 504
+    check r.logged("the handler did not complete within isonim_rpc_header_timeout; responding 504")
+    check not r.logged("within isonim_rpc_timeout")
+    while hasPendingOperations(): poll(10)
+
   test "a request nginx released is never answered":
     let r = startRpcRecorded(post(slowEchoUrl, """{"ms": 50, "s": "x"}"""))
     r.state.release()
@@ -212,7 +224,7 @@ suite "isonim_rpc - timeout, release, concurrency":
     check fastAt < initDuration(milliseconds = 150)
     check getMonoTime() - start >= initDuration(milliseconds = 300)
 
-suite "isonim_rpc - streaming async apps (IFP-M30)":
+suite "isonim_rpc - streaming async apps":
   # The pipeline of rpc.nim over the recording sink: what reaches nginx's
   # header and output filters, and when.  Backpressure, slow clients and
   # the wire are covered against real nginx (tests/e2e/test_async_streaming.nim).

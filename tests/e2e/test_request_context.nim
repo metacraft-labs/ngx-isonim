@@ -1,6 +1,8 @@
 ## test_request_context.nim
 ##
-## test_renderer_receives_request_and_shapes_response (IFP-M1).
+## test_renderer_receives_request_and_shapes_response: a renderer sees the
+## request as the client sent it, and the response it shapes reaches the
+## wire as set.
 ##
 ## Real nginx with the real module loaded (tests/e2e/harness.nim), driven by
 ## curl.  The `echo` and `echo_stream` apps (tests/e2e/apps/e2e_apps.nim)

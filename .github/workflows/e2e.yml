@@ -3,11 +3,9 @@ name: End-to-end (real nginx)
 # `just test-e2e`: real nginx with the real module, driven over the wire
 # (tests/e2e: test_e2e.sh, test_request_context, test_csp_nonce,
 # test_max_buffer_size, test_rpc, test_streaming_debug.sh, and
-# test_rpc_asan.sh: test_rpc against an AddressSanitizer build). These are the
-# IFP-M1 and IFP-M2 tests of
-# isonim-specs/milestones/2026-10-02-isonim-forum-prerequisites.milestones.org,
-# and nothing else in CI runs them: ci-reprobuild.yml builds and runs the
-# mock-mode `just test` only.
+# test_rpc_asan.sh: test_rpc against an AddressSanitizer build). Nothing else
+# in CI runs them: ci-reprobuild.yml builds and runs the mock-mode `just test`
+# only.
 #
 # The module is compiled from the sibling checkouts (scripts/build-module.sh
 # reads ../isonim/src, ../nim-everywhere/src, ../nim-faststreams and

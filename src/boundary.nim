@@ -1,11 +1,11 @@
 ## boundary.nim
 ##
 ## Interior-opened Boundary channels: the frames, the handshakes and the
-## calls an application makes over them
-## (spec/isonim-nginx.md, "Interior-Opened Boundary Channels").
+## calls an application makes over them.
 ##
-## An Interior peer (IsoNim Forum's write executor) opens every connection
-## to the node's Boundary listener and holds one HTTP/2 stream open on it
+## An Interior peer (a service such as the one that executes an
+## application's writes) opens every connection to the node's Boundary
+## listener and holds one HTTP/2 stream open on it
 ## (`POST /_boundary/v1/channel`).  The C side (ngx_http_isonim_module.c)
 ## checks the peer's workload class, answers `200` and keeps both bodies
 ## open; this module sees the stream as a channel: bytes in, frames out.
@@ -148,7 +148,7 @@ proc toStr*(b: openArray[byte]): string =
 
 # A JSON scanner just deep enough to find the top-level "msg_id" of an
 # object without parsing the rest (RFC 8259; the frames reach 1 MiB, and
-# the key is near the front of the forum's frames).
+# the key is usually near the front of a frame).
 
 proc skipWs(f: openArray[byte]; i: var int) =
   while i < f.len and f[i] in {byte(' '), byte('\t'), byte('\n'), byte('\r')}:

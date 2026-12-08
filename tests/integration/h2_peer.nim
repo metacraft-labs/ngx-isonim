@@ -3,8 +3,9 @@
 ## A minimal HTTP/2 client (RFC 9113) over TLS with a client certificate:
 ## the test peer that opens Interior-opened Boundary channels to a real
 ## nginx running the module (tests/integration/t_boundary_channel.nim).
-## It stands in for IsoNim Forum's write executor, which does not exist yet
-## (INF-M5); see the test's header for why a test peer is the right double.
+## It stands in for a real Interior peer (a service such as the one that
+## executes an application's writes); see the test's header for why a test
+## peer is the right double.
 ##
 ## One connection carries one stream, the channel: `POST
 ## /_boundary/v1/channel`, its request body (the peer's frames) and its
@@ -26,8 +27,7 @@
 ##   (ngx_http_v2_filter_module.c), so no dynamic table or Huffman decoder
 ##   is needed to read it;
 ## * the Boundary framing on the stream's bodies: a 4-byte big-endian
-##   length and that many bytes (spec/isonim-nginx.md, "Interior-Opened
-##   Boundary Channels").
+##   length and that many bytes (the frames of src/boundary.nim).
 
 import std/[asyncdispatch, asyncnet, net, openssl, strutils, times, monotimes]
 

@@ -10,6 +10,11 @@
 #   ./scripts/collect-metrics.sh              # All metrics
 #   ./scripts/collect-metrics.sh --module     # Module size only
 #   ./scripts/collect-metrics.sh --responses  # Response sizes only
+#
+# --responses measures a running server at $NGX_ISONIM_URL (default
+# http://localhost:8088); scripts/bench-responses.sh starts one and runs it.
+# Every mode exits 1, printing nothing on stdout, when a metric could not be
+# measured.
 
 set -euo pipefail
 
@@ -71,11 +76,13 @@ get_file_size() {
   stat -c %s "$file" 2>/dev/null || stat -f %z "$file" 2>/dev/null || echo "0"
 }
 
-collect_module_size() {
-  local is_first="true"
-  local module_so=""
+# Both collectors measure everything first and print the JSON array only when
+# every metric was measured.  A missing module or an endpoint that does not
+# answer fails the run (exit 1, nothing on stdout): an empty or partial array
+# would be published as a benchmark result that measured nothing.
 
-  echo "["
+collect_module_size() {
+  local module_so=""
 
   # Try Nix build result first, then common build output locations
   if [[ -f "result/lib/ngx_http_isonim_module.so" ]]; then
@@ -86,51 +93,46 @@ collect_module_size() {
     module_so="ngx_http_isonim_module.so"
   fi
 
-  if [[ -n "$module_so" ]]; then
-    local size
-    size=$(get_file_size "$module_so")
-    local human
-    human=$(format_bytes "$size")
-    output_metric "ngx-isonim-module-size" "$size" "bytes" "$human (ngx_http_isonim_module.so)" "$is_first"
-    is_first="false"
-  else
-    echo "Warning: Module .so not found. Run 'nix build' first." >&2
+  if [[ -z "$module_so" ]]; then
+    echo "Error: Module .so not found. Run 'nix build' first." >&2
+    return 1
   fi
 
+  local size
+  size=$(get_file_size "$module_so")
+  if [[ "$size" -le 0 ]]; then
+    echo "Error: Module $module_so is empty or unreadable." >&2
+    return 1
+  fi
+
+  echo "["
+  output_metric "ngx-isonim-module-size" "$size" "bytes" "$(format_bytes "$size") (ngx_http_isonim_module.so)" "true"
   echo ""
   echo "]"
 }
 
+# Prints the size in bytes of a successful (2xx) response to $1, or fails.
+response_size() {
+  curl -sf -o /dev/null -w '%{size_download}' "$1"
+}
+
 collect_response_sizes() {
-  local is_first="true"
   local base_url="${NGX_ISONIM_URL:-http://localhost:8088}"
+  local hello_size tasks_size
+
+  # /hello and /tasks are the production module's apps (src/apps.nim).
+  if ! hello_size=$(response_size "$base_url/hello") || [[ "$hello_size" -le 0 ]]; then
+    echo "Error: Could not fetch /hello from $base_url. Is nginx running?" >&2
+    return 1
+  fi
+  if ! tasks_size=$(response_size "$base_url/tasks") || [[ "$tasks_size" -le 0 ]]; then
+    echo "Error: Could not fetch /tasks from $base_url. Is nginx running?" >&2
+    return 1
+  fi
 
   echo "["
-
-  # Measure /hello response size
-  local hello_size
-  hello_size=$(curl -s -o /dev/null -w '%{size_download}' "$base_url/hello" 2>/dev/null || echo "0")
-  if [[ "$hello_size" -gt 0 ]]; then
-    local human
-    human=$(format_bytes "$hello_size")
-    output_metric "ngx-isonim-response-hello" "$hello_size" "bytes" "$human (/hello SSR response)" "$is_first"
-    is_first="false"
-  else
-    echo "Warning: Could not fetch /hello from $base_url. Is nginx running?" >&2
-  fi
-
-  # Measure /tasks response size
-  local tasks_size
-  tasks_size=$(curl -s -o /dev/null -w '%{size_download}' "$base_url/tasks" 2>/dev/null || echo "0")
-  if [[ "$tasks_size" -gt 0 ]]; then
-    local human
-    human=$(format_bytes "$tasks_size")
-    output_metric "ngx-isonim-response-tasks" "$tasks_size" "bytes" "$human (/tasks SSR response)" "$is_first"
-    is_first="false"
-  else
-    echo "Warning: Could not fetch /tasks from $base_url. Is nginx running?" >&2
-  fi
-
+  output_metric "ngx-isonim-response-hello" "$hello_size" "bytes" "$(format_bytes "$hello_size") (/hello SSR response)" "true"
+  output_metric "ngx-isonim-response-tasks" "$tasks_size" "bytes" "$(format_bytes "$tasks_size") (/tasks SSR response)" "false"
   echo ""
   echo "]"
 }
@@ -143,21 +145,13 @@ case "$MODE" in
     collect_response_sizes
     ;;
   --all)
-    module_json=$(collect_module_size 2>/dev/null)
-    response_json=$(collect_response_sizes 2>/dev/null)
-
-    module_inner=$(echo "$module_json" | sed '1d;$d')
-    response_inner=$(echo "$response_json" | sed '1d;$d')
+    module_json=$(collect_module_size)
+    response_json=$(collect_response_sizes)
 
     echo "["
-    if [[ -n "$module_inner" ]] && [[ -n "$response_inner" ]]; then
-      echo "$module_inner,"
-      echo "$response_inner"
-    elif [[ -n "$module_inner" ]]; then
-      echo "$module_inner"
-    elif [[ -n "$response_inner" ]]; then
-      echo "$response_inner"
-    fi
+    echo "$module_json" | sed '1d;$d'
+    echo ","
+    echo "$response_json" | sed '1d;$d'
     echo "]"
     ;;
   --help|-h)

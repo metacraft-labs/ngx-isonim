@@ -1,7 +1,7 @@
 ## Reprobuild project file for ngx-isonim.
 ##
-## **Typed-Cross-Project-Deps rollout — a Nim CONSUMER of the isonim
-## ecosystem (SC-11 develop-mode from-source sibling consumption).**
+## **A Nim CONSUMER of the isonim ecosystem (develop-mode, from-source
+## consumption of sibling repositories).**
 ## ``ngx-isonim`` is the nginx native SSR module for IsoNim. Its own module
 ## tree (``src/handler.nim`` + the ``nginx_*`` adapters) is a pure-Nim,
 ## nginx-C-API leaf when compiled in TEST (mock) mode — ``-d:isNginxTest``
@@ -33,29 +33,28 @@
 ## instead: ``uses: "<sibling>"`` names each PRODUCER project by its workspace
 ## directory name; reprobuild builds each from source (its ``library`` edge)
 ## and threads its ``src/`` root onto the consumer test's ``nim c --path:``
-## via the SC-11 ``nimPathDirs`` aux channel
-## (Cross-Repo-Source-Consumption.md §4.2a) — replacing the hardcoded
+## via the ``nimPathDirs`` aux channel — replacing the hardcoded
 ## ``../isonim/src`` / ``../nim-everywhere/src`` literals. Editing a sibling's
 ## ``src/`` invalidates + rebuilds this repo's affected test compile.
 ##
-## Both siblings are in the rollout's AVAILABLE set (each ships a landed
-## ``repro.nim`` with a ``library`` export), so this is proper SC-11
-## develop-mode consumption — NOT a SKIP and NOT a hardcoded path.
+## Both siblings ship a ``repro.nim`` with a ``library`` export, so this is
+## proper develop-mode consumption — NOT a SKIP and NOT a hardcoded path.
 ##
 ## **Third-party deps (NOT ``uses:``).** The consumer test also puts two
 ## status-im workspace source trees on ``--path`` — ``../nim-faststreams``
 ## (the nimble file's ``requires "faststreams >= 0.3.0"``) and ``../nim-stew``
 ## — exactly as ``Justfile`` ``test-isonim`` does. These are THIRD-PARTY
-## upstreams EXCLUDED from the rollout (no ``repro.nim`` ``library`` export),
-## so they are NOT ``uses:`` sibling-from-source edges: they are threaded via
+## upstreams with no ``repro.nim`` ``library`` export, so they are NOT
+## ``uses:`` sibling-from-source edges: they are threaded via
 ## the edge ``paths:`` slot the way the repo's own build treats them. If/when
 ## they land a ``repro.nim`` with a ``library`` export they can be promoted to
 ## ``uses:`` edges.
 ##
-## A Mode 1 / Mode 3 hybrid (per
-## ``reprobuild-specs/Three-Mode-Convention-System.md``) modelled on the
-## canonical Nim-consumer recipe ``isonim/repro.nim`` (its own SC-11 sibling
-## consumer) and the leaf ``nim-pty/repro.nim`` / ``nim-libvterm/repro.nim``:
+## A Mode 1 / Mode 3 hybrid (Reprobuild's project modes:
+## https://github.com/metacraft-labs/reprobuild/blob/dev/docs/user-guide/three-modes.md)
+## modelled on the canonical Nim-consumer recipe ``isonim/repro.nim`` (itself
+## a from-source consumer of its siblings) and the leaf
+## ``nim-pty/repro.nim`` / ``nim-libvterm/repro.nim``:
 ##
 ## * Declares the toolchain floor via ``uses:`` (``nim``, the platform C
 ##   compiler and ``just``) plus the two sibling ``uses:`` edges. Mirrors the
@@ -66,8 +65,8 @@
 ##   default).
 ## * Emits, per HEADLESS-runnable test file under ``tests/``, a BUILD edge
 ##   (``buildNimUnittest.build``) that compiles ``build/test-bin/<stem>`` and
-##   an EXECUTE edge (``edge.testBinary.run``) — the two-edge test template
-##   from ``reprobuild-specs/Package-Model.md`` §"The test template". BUILD
+##   an EXECUTE edge (``edge.testBinary.run``) — Reprobuild's two-edge test
+##   template (one compile edge and one run edge per test). BUILD
 ##   halves collect into ``test-builds``; EXECUTE halves into ``test`` so
 ##   ``repro build test`` / ``repro test`` materialise the runnable closure
 ##   (each execute edge transitively depends on its build edge).
@@ -104,7 +103,7 @@
 ##     file:
 ##       - ``test_isonim_e2e`` — drives the REAL isonim reactive core + SSR
 ##         renderer (``import e2e/apps/isonim_task_app`` → ``import
-##         isonim/...``). This is the SC-11 sibling-exercising test: its
+##         isonim/...``). This is the sibling-exercising test: its
 ##         compile threads ``isonim/src`` + ``nim-everywhere/src`` via the
 ##         ``uses:`` ``nimPathDirs`` channel, plus ``../nim-faststreams`` +
 ##         ``../nim-stew`` via ``paths:``. FULL build+execute (headless).
@@ -175,7 +174,7 @@ const mockTestSpecs: seq[NgxTestSpec] = @[
   spec("test_rpc"),
 ]
 
-# IsoNim-SSR group — ``-d:isServer -d:asyncBackend=none`` + the SC-11 sibling
+# IsoNim-SSR group — ``-d:isServer -d:asyncBackend=none`` + the sibling
 # ``src`` roots (threaded off the ``uses:`` edges) + the third-party
 # faststreams/stew paths. Drives the REAL isonim reactive core + SSR renderer.
 const ssrTestSpecs: seq[NgxTestSpec] = @[
@@ -211,7 +210,7 @@ package ngx_isonim:
     "just >=1"
 
     # The landed sibling Nim-library producers the IsoNim-SSR test consumes
-    # from source (SC-11 develop-mode). Naming the workspace project here
+    # from source (develop mode). Naming the workspace project here
     # makes reprobuild build the sibling from source (its ``library`` edge)
     # and thread its ``src/`` root onto this repo's ``nim c --path:`` via the
     # ``nimPathDirs`` aux channel — replacing the ``Justfile``'s hardcoded
@@ -225,12 +224,11 @@ package ngx_isonim:
   library ngx_isonim
 
   build:
-    # Two-edge test template (Package-Model.md §"The test template"): one
-    # compile BUILD edge + one EXECUTE edge per test file. BUILD halves
-    # collect into ``test-builds`` (compile verification); EXECUTE halves into
-    # ``test`` so ``repro test`` / ``repro build test`` materialise the
-    # runnable closure (each execute edge transitively depends on its build
-    # edge).
+    # Two-edge test template: one compile BUILD edge + one EXECUTE edge per
+    # test file. BUILD halves collect into ``test-builds`` (compile
+    # verification); EXECUTE halves into ``test`` so ``repro test`` /
+    # ``repro build test`` materialise the runnable closure (each execute
+    # edge transitively depends on its build edge).
     var testBuildActions: seq[BuildActionDef] = @[]
     var testExecuteActions: seq[BuildActionDef] = @[]
 
@@ -274,12 +272,12 @@ package ngx_isonim:
         paths = @["src"],
         testBuildActions, testExecuteActions)
 
-    # IsoNim-SSR group — ``-d:isServer -d:asyncBackend=none``. The two SC-11
+    # IsoNim-SSR group — ``-d:isServer -d:asyncBackend=none``. The two
     # sibling ``src`` roots (``isonim/src`` + ``nim-everywhere/src``) are
     # threaded automatically by the ``uses:`` ``nimPathDirs`` channel; here we
     # add only the repo's own ``src`` and the THIRD-PARTY status-im trees
     # (``../nim-faststreams`` + ``../nim-stew``) the ``Justfile`` ``test-isonim``
-    # puts on ``--path`` (NOT ``uses:`` — excluded from the rollout).
+    # puts on ``--path`` (NOT ``uses:`` — they have no ``library`` export).
     for s in ssrTestSpecs:
       emitTest(s.source, s.binary,
         defines = @["isServer", "asyncBackend=none"],

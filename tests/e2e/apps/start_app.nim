@@ -2,8 +2,8 @@
 ##
 ## A background task started while the apps are registered, compiled into
 ## the end-to-end module (registered by e2e_apps.nim) and driven over real
-## nginx by tests/e2e/test_worker_start.nim
-## (spec/isonim-nginx.md, "Runtime start").
+## nginx by tests/e2e/test_worker_start.nim (the Nim runtime and the apps
+## start with each worker, before its first request).
 ##
 ## With `START_TEST_DIR=<dir>` in the workers' environment (nginx's `env`
 ## directive), `registerStartApps` starts a task on the worker's event loop
