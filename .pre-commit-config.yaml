@@ -80,3 +80,19 @@ repos:
     rev: 6ba34072850f7348e1669a6daf8a0acb79669434
     hooks:
       - id: ban-added-ct-recordings
+
+  # This repository's own check, not a member of the standard set: it refuses
+  # the shapes a private reference takes in the published tree, such as a
+  # planning identifier, a project-management or specification repository's
+  # name, or a document the tree does not carry (the header of
+  # scripts/check-public-hygiene.sh lists the rules). It reads the whole tree
+  # rather than the staged files, so it runs on every commit; it needs only
+  # bash, coreutils, grep and git.
+  - repo: local
+    hooks:
+      - id: public-hygiene
+        name: public-tree hygiene
+        entry: scripts/check-public-hygiene.sh
+        language: system
+        always_run: true
+        pass_filenames: false

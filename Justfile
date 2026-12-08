@@ -242,3 +242,9 @@ clean:
 test-dev-shell:
     bash tests/test_dev_shell_writes_nothing_elsewhere.sh
     bash tests/test_dev_shell_keeps_repro_hooks.sh
+
+# Also a pre-commit hook; the script's header lists the rules. Arguments pass
+# through: `just check-public-hygiene --commits origin/agents..HEAD`.
+# No private references in the published tree (scripts/check-public-hygiene.sh)
+check-public-hygiene *ARGS:
+    scripts/check-public-hygiene.sh {{ARGS}}
