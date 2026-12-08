@@ -16,9 +16,9 @@
  *
  * The header's first members (magic, layout, size, max_value) are what the
  * master reads at a reload to decide whether the new configuration's zone
- * may keep the old contents (spec/isonim-nginx.md, "Reload").  Bump
- * NGX_HTTP_ISONIM_SHM_LAYOUT whenever this struct or the entry layout in
- * shm_table.nim changes: a zone with another layout is never reused.
+ * may keep the old contents (the reload rule of ngx_http_isonim_module.c).
+ * Bump NGX_HTTP_ISONIM_SHM_LAYOUT whenever this struct or the entry layout
+ * in shm_table.nim changes: a zone with another layout is never reused.
  */
 
 #ifndef NGX_HTTP_ISONIM_SHM_H_INCLUDED

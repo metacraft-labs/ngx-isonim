@@ -120,7 +120,7 @@ typedef struct {
      * bytes live outside the request pool (ngx_alloc) and are freed as
      * soon as nginx has written them (ngx_http_isonim_rpc_reclaim), so a
      * response streamed for hours holds only what the client has not read
-     * yet (spec/isonim-nginx.md, "Backpressure"). */
+     * yet. */
     ngx_chain_t         *out_busy;
     ngx_chain_t        **out_busy_tail;
     ngx_chain_t         *out_free;   /* emptied links and bufs, reused       */
@@ -194,7 +194,6 @@ typedef struct {
 
 /* ------------------------------------------------------------------ */
 /* Server configuration: Interior-opened Boundary channels.            */
-/* spec/isonim-nginx.md, "Interior-Opened Boundary Channels".          */
 /* ------------------------------------------------------------------ */
 
 typedef struct {
@@ -213,7 +212,8 @@ typedef struct {
 /* The per-slot counts: one ngx_atomic_t per possible worker. */
 #define NGX_HTTP_ISONIM_BOUNDARY_MAX_SLOTS         NGX_MAX_PROCESSES
 
-/* spec/isonim-nginx.md, "Shared-Memory Zones for Applications". */
+/* isonim_shm_zone: the longest name, the size range, the default
+ * max_value. */
 #define NGX_HTTP_ISONIM_SHM_NAME_MAX       64
 #define NGX_HTTP_ISONIM_SHM_MIN_SIZE       (64 * 1024)
 #define NGX_HTTP_ISONIM_SHM_MAX_SIZE       ((off_t) 4 * 1024 * 1024 * 1024)
@@ -1288,7 +1288,7 @@ ngx_http_isonim_shm_init(ngx_shm_zone_t *shm_zone, void *data)
     return NGX_OK;
 }
 
-/* Reload rule (spec/isonim-nginx.md, "Reload").  nginx itself hands a new
+/* Reload rule (whether a zone keeps its contents).  nginx itself hands a new
  * configuration's zone the old segment when the name, the size and the
  * owning module are unchanged.  The table may keep its contents only when
  * its max_value and the module's zone layout are unchanged too: otherwise
@@ -1706,9 +1706,9 @@ ngx_http_isonim_shm_pages(void *pool, uint64_t *total, uint64_t *free_bytes)
 /* ------------------------------------------------------------------ */
 /* Interior-opened Boundary channels (isonim_boundary)                */
 /*                                                                    */
-/* spec/isonim-nginx.md, "Interior-Opened Boundary Channels".  An     */
-/* Interior peer (the forum's write executor) opens every connection  */
-/* to the node's Boundary listener and sends POST                     */
+/* An Interior peer (a service such as the one that executes an       */
+/* application's writes) opens every connection to the node's         */
+/* Boundary listener and sends POST                                   */
 /* /_boundary/v1/channel over HTTP/2.  After the peer-class check on  */
 /* its verified certificate the node answers 200 at once and keeps    */
 /* both bodies open: the node's frames travel on the response body,   */
@@ -2076,10 +2076,9 @@ ngx_http_isonim_boundary_detach(ngx_http_isonim_bch_t *ch)
 #if (NGX_HTTP_SSL)
 
 /* The workload identity of a certificate: its one URI SAN of the form
- * spiffe://isonim-platform/app/{app}/class/{class}/node/{node_id}
- * (isonim-platform-control-plane.md §8.4), split into its segments
- * (copied into `pool`).  NGX_DECLINED: no such SAN; NGX_ERROR: more than
- * one, or a malformed one. */
+ * spiffe://isonim-platform/app/{app}/class/{class}/node/{node_id},
+ * split into its segments (copied into `pool`).  NGX_DECLINED: no such
+ * SAN; NGX_ERROR: more than one, or a malformed one. */
 static ngx_int_t
 ngx_http_isonim_workload_id(X509 *cert, ngx_pool_t *pool, ngx_str_t *app,
     ngx_str_t *cls, ngx_str_t *node)
@@ -2716,7 +2715,7 @@ ngx_http_isonim_boundary_handler(ngx_http_request_t *r,
     own_left = ngx_http_isonim_cert_remaining(cert, &own_not_after);
     if (own_left <= 0) {
         /* The node serves a certificate that has expired: its renewal has
-         * not reached this worker (isonim-platform-control-plane.md §8.4,
+         * not reached this worker (renewals reach the workers by a reload,
          * the renewal signal).  A peer that verifies the node refuses it
          * at the handshake; one that did not is refused here, so no
          * channel ever runs on an expired certificate of either end. */

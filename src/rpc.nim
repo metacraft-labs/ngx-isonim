@@ -32,9 +32,8 @@
 ##   the whole body, and the body writer's `unsentBytes` reports what the
 ##   client has not read yet (the transport's unflushed bytes plus what
 ##   nginx holds), so a handler can stream for as long as it likes and
-##   bound a slow client itself (spec/isonim-nginx.md, "Backpressure",
-##   "Buffer limit").  The C module frees each flushed buffer once nginx
-##   has written it, so such a stream's memory is what is unsent.
+##   bound a slow client itself.  The C module frees each flushed buffer
+##   once nginx has written it, so such a stream's memory is what is unsent.
 ##
 ## Then the request is finalized.  What the client sees when something
 ## fails:

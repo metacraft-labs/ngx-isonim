@@ -1,13 +1,11 @@
 ## t_boundary_reload.nim
 ##
-## test_boundary_listener_reloads_renewed_certificate (milestone IFP-M24;
-## spec/isonim-nginx.md, "Interior-Opened Boundary Channels", Lifetime):
-## the node's own workload certificate lives an hour and is renewed at
-## two-thirds of that (isonim-platform-control-plane.md §8.4); the renewal
-## reaches the Boundary listener by the renewal signal, a reload of nginx
-## (the node agent runs the node's reload command once the new certificate
-## and key are in place), and no channel outlives the certificate it was
-## opened on.
+## test_boundary_listener_reloads_renewed_certificate: the node's own
+## workload certificate is short-lived and is renewed well before its
+## notAfter; the renewal reaches the Boundary listener by the renewal
+## signal, a reload of nginx (the node agent runs the node's reload command
+## once the new certificate and key are in place), and no channel outlives
+## the certificate it was opened on.
 ##
 ## The node is a real nginx with eight workers and the real module
 ## (boundary_support.nim, shared with t_boundary_channel.nim), its Boundary
@@ -27,9 +25,9 @@
 ##   After it, a call from every worker is answered over the renewed
 ##   certificate.  Every new worker holds `min_channels` live channels
 ##   (its own status, read through the app) within a second of the signal, so a write refused `503`
-##   (`Retry-After: 1`, IsoNim-Forum.md §3.8.2) while a new worker had none
-##   succeeds on its retry, and a call through every new worker then
-##   succeeds.
+##   (`Retry-After: 1`, how an application answers `bcNoChannel`) while a
+##   new worker had none succeeds on its retry, and a call through every new
+##   worker then succeeds.
 ## * Negative control: without the renewal signal (the certificate files
 ##   replaced, nginx not signalled: what a node does that reads its
 ##   certificate only when nginx starts), the run fails explicitly when the
@@ -46,14 +44,13 @@
 ##   call's deadline, and fails the first case.
 ##
 ## MOCKING POLICY.  As t_boundary_channel.nim's (its header): the test peer
-## (h2_peer.nim) stands in for IsoNim Forum's write executor, and the
-## workload certificates are the test's own, made with the `openssl` CLI in
-## the format of isonim-platform-control-plane.md §8.4; the renewal signal is
-## the SIGHUP the platform's node agent sends through the node's reload
-## command (isonim-platform control-plane/src/node_agent.nim, tested there
-## against the control plane's own CA), sent here by the test.  Everything
-## else is real: nginx, its workers and their reload, TLS, HTTP/2, the
-## module.
+## (h2_peer.nim) stands in for the Interior peer, and the workload
+## certificates are the test's own, made with the `openssl` CLI in the
+## format the module reads; the renewal signal is the SIGHUP a node agent
+## (the separate program that installs a renewed certificate) sends through
+## the node's reload command, sent here by the test, which installs the
+## files in the node agent's order.  Everything else is real: nginx, its
+## workers and their reload, TLS, HTTP/2, the module.
 ##
 ## Synchronization, never sleeps: every wait is for a condition (a frame, a
 ## stream's end, a worker set, a log line, a moment on the clock that a
@@ -182,8 +179,8 @@ proc renewalRun(module: string; mode: RenewalMode): RenewalRun =
     # LIVE channels (the worker has read the peer's handshake, which follows
     # the node's handshake the peer counts in `cover` by a scheduling
     # delay), a write reaching one without a channel is refused
-    # `bcNoChannel` at once, which the forum answers `503` with
-    # `Retry-After: 1` (IsoNim-Forum.md §3.8.2); live within that second,
+    # `bcNoChannel` at once, which an application answers `503` with
+    # `Retry-After: 1`; live within that second,
     # the client's retry succeeds.  (Not waitLive: the channels held on old
     # workers share slot numbers with the new workers'.  The app port
     # reaches the new workers only.)

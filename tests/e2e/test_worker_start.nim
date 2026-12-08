@@ -1,7 +1,7 @@
 ## test_worker_start.nim
 ##
 ## The Nim runtime and the applications start with each worker, before its
-## first request (spec/isonim-nginx.md, "Runtime start"), against a real
+## first request, against a real
 ## nginx with two worker processes and the real module
 ## (tests/e2e/harness.nim), driving the background task and the async app
 ## `start_test` of tests/e2e/apps/start_app.nim.

@@ -18,8 +18,8 @@
 ## * the CONTROL, plain nginx without the module: it answers before the
 ##   SIGHUP and gives no HTTP response after it. When a future nginx serves again
 ##   after a single-process reconfiguration, this control fails, and the
-##   limitation (the module's warning and error, and spec/isonim-nginx.md's
-##   note) is to be removed.
+##   limitation (the module's warning and error, and the README's note) is
+##   to be removed.
 ## * mutant: no warning at start: the warning count is 0 and the first test's
 ##   assertion fails.
 ##

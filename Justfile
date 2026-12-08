@@ -92,7 +92,7 @@ test-e2e-asan:
     bash tests/e2e/test_shm_asan.sh
     bash tests/e2e/test_boundary_asan.sh
 
-# The streaming async app end-to-end tests alone (IFP-M30, with their mutants;
+# The streaming async app end-to-end tests alone (with their mutants;
 # part of test-e2e)
 test-e2e-streaming: build-e2e
     #!/usr/bin/env bash
@@ -135,8 +135,8 @@ test-boundary: build-e2e
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
     nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
 
-# The workload-certificate renewal of the Boundary listener alone (IFP-M24,
-# with its mutant; part of test-e2e): a renewed certificate reaches new
+# The workload-certificate renewal of the Boundary listener alone (with its
+# mutant; part of test-e2e): a renewed certificate reaches new
 # channels through a reload, and no channel outlives the certificate it was
 # opened on.
 test-boundary-reload: build-e2e

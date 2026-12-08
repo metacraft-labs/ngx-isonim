@@ -3,12 +3,12 @@
 # `clone-siblings` resolves a BARE entry from the workspace lock, and raises
 # NEED_LOCK for it -- which makes a missing lock FATAL. No lock is published
 # for this repo's branch tip, so every reprobuild run died in `clone-siblings`
-# with:
+# with (the bracketed parts paraphrase the message):
 #
 #     ::error::No workspace lock for ngx-isonim (candidates: ...). Neither a
-#     repo-workspaces locks/<project>/ngx-isonim/<sha>.xml nor a reprobuild
+#     [legacy] locks/<project>/ngx-isonim/<sha>.xml nor a reprobuild
 #     locks/<project>/ngx-isonim/<sha>.toml exists in
-#     metacraft-labs/metacraft-manifests@latest.
+#     [the workspace manifests repository]@latest.
 #
 # before a single dependency was provisioned. With no bare entry left, nothing
 # needs a revision FROM the lock, so `lock_unavailable()` degrades to a
@@ -20,21 +20,21 @@
 #
 # THIS IS THE FALLBACK, NOT THE GOAL. `clone-siblings.sh` prescribes it in
 # that order: (1) declare these repos in ngx-isonim's project manifest in
-# metacraft-labs/metacraft-manifests so the lock pins them for every future
-# commit with nothing to maintain; (2) only where (1) is impossible, name a
+# the workspace manifests, so the lock pins them for every future commit
+# with nothing to maintain; (2) only where (1) is impossible, name a
 # 40-hex commit SHA here -- a commit, never a branch, because a branch tip is
 # exactly the unpinned resolve the mechanism exists to prevent. Delete these
 # `=<sha>` suffixes as soon as (1) lands.
 #
 # Cross-repo siblings cloned by setup-dev-env at the explicit SHAs
-# pinned below (see codetracer-specs/Testing/Cross-Repo-CI-Integration.md).
+# pinned below.
 #
-# Since IFP-M2 (isonim_rpc) the module and its mock tests import IsoNim's
-# request, response, request-context and server-function modules
-# (isonim/src/isonim/server/{request,response,context,rpc}.nim), and since
-# IFP-M3 it serves IsoNim's hydration bootstrap (generateHydrationScript of
-# isonim/src/isonim/ssr/markers.nim). Since then it also imports
-# isonim/server/response_body and the writer's unsentBytes.
+# The module and its mock tests import IsoNim's request, response,
+# request-context and server-function modules
+# (isonim/src/isonim/server/{request,response,context,rpc}.nim) for the
+# isonim_rpc locations, and the module serves IsoNim's hydration bootstrap
+# (generateHydrationScript of isonim/src/isonim/ssr/markers.nim). It also
+# imports isonim/server/response_body and the writer's unsentBytes.
 #
 # These two SHAs MUST equal the `isonim` and `nim-everywhere` revisions in
 # repro.lock and flake.lock: `just test` and `just test-e2e` compile against

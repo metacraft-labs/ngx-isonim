@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Installs this repository's committed .pre-commit-config.yaml as its git hooks.
 #
-# The flake provides the tools, the committed config provides the rules
-# (metacraft-dev-guidelines repo-requirements.md 4.1): each hook runs the
-# committed config with the flake's pre-commit. git-hooks.nix's own installer
-# cannot do this -- it refuses to replace a non-symlink .pre-commit-config.yaml
-# and then installs nothing at all.
+# The flake provides the tools, the committed config provides the rules: each
+# hook runs the committed config with the flake's pre-commit. git-hooks.nix's
+# own installer cannot do this -- it refuses to replace a non-symlink
+# .pre-commit-config.yaml and then installs nothing at all.
 #
 # Reprobuild owns the hook dispatchers; this script owns only the local checks.
 # Where a dispatcher holds a hook slot, the check is written as
@@ -55,8 +54,7 @@ for stage in "${stages[@]}"; do
 	hook="$hooks_dir/$stage"
 	# A hook this installer must not overwrite is reported and left, and the
 	# stage is skipped: the dev-shell handoff never fails the shell, and
-	# `repro hooks ensure --vcs` reconciles what is left
-	# (reprobuild-pm spec/CLI/hooks.md, "Dev-shell handoff").
+	# `repro hooks ensure --vcs` reconciles what is left.
 	if [[ -L $hook ]]; then
 		echo "git-hooks: $hook is a symlink; leaving it and not installing the $stage" \
 			"check. Run 'repro hooks ensure --vcs' to reconcile." >&2

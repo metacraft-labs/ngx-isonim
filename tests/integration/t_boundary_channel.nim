@@ -3,8 +3,7 @@
 ## Interior-opened Boundary channels (src/boundary.nim and the
 ## `isonim_boundary*` directives of src/ngx_http_isonim_module.c) against a
 ## real nginx with eight worker processes and the real module
-## (tests/e2e/harness.nim), spec/isonim-nginx.md, "Interior-Opened Boundary
-## Channels" (milestone IFP-M23).
+## (tests/e2e/harness.nim).
 ##
 ## The node under test has two listeners: the Boundary listener (TLS 1.3,
 ## HTTP/2, `ssl_verify_client on` against a per-app workload CA,
@@ -49,18 +48,17 @@
 ##   `nginx -t` validates the directives.
 ##
 ## MOCKING POLICY.  The test peer (tests/integration/h2_peer.nim, a minimal
-## HTTP/2 client) stands in for IsoNim Forum's write executor, the real
-## Interior peer, which is built later (INF-M5) and depends on this module:
-## the channel's contract is the module's, and the peer implements exactly
-## its side of that contract (TLS with a workload certificate, one HTTP/2
-## stream, the framing and the handshakes), so a double is the only way to
-## test the node before its peer exists.  Everything else is real: nginx,
-## its workers, its TLS and HTTP/2 stacks, the module.  The workload
-## certificates are the test's own, made with the `openssl` CLI in the
-## format of isonim-platform-control-plane.md §8.4 (URI SAN
-## `spiffe://isonim-platform/app/{app}/class/{class}/node/{node}`): the
-## platform's issuance (IFP-M22) is a separate milestone, and this module
-## consumes certificates, it does not issue them.
+## HTTP/2 client) stands in for the real Interior peer (a service such as
+## the one that executes an application's writes), a separate program that
+## depends on this module: the channel's contract is the module's, and the
+## peer implements exactly its side of that contract (TLS with a workload
+## certificate, one HTTP/2 stream, the framing and the handshakes), so a
+## double tests the node against that contract without depending on any one
+## peer.  Everything else is real: nginx, its workers, its TLS and HTTP/2
+## stacks, the module.  The workload certificates are the test's own, made
+## with the `openssl` CLI in the format the module reads (URI SAN
+## `spiffe://isonim-platform/app/{app}/class/{class}/node/{node}`): issuing
+## certificates is not the module's job, it consumes them.
 ##
 ## The certificates, the node, the app's calls and the peer's fleet of
 ## channels are in boundary_support.nim, which this test includes (and so

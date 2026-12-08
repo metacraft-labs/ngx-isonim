@@ -1,6 +1,7 @@
 ## test_max_buffer_size.nim
 ##
-## test_max_buffer_size_enforced (IFP-M1).
+## test_max_buffer_size_enforced: `isonim_ssr_max_buffer_size` bounds the
+## response body on both transports.
 ##
 ## Real nginx with the real module (tests/e2e/harness.nim).
 ## `isonim_ssr_max_buffer_size 64k` (65,536 bytes) on a streaming and a

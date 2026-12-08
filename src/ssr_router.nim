@@ -2,7 +2,7 @@
 ##
 ## Per-request routing for apps served by the module: the request's path
 ## selects the component through IsoNim's SSR router
-## (isonim-routing-server-functions.md §SSR Routing).
+## (`isonim/routing/ssr`).
 ##
 ## `routedApp(routes)` is an `SsrRenderer` for `registerApp`.  It renders
 ## the route matching `req.path` (nginx's decoded, normalized path) and

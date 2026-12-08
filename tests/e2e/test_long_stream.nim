@@ -1,7 +1,7 @@
 ## test_long_stream.nim
 ##
-## Long-lived streamed responses at isonim_rpc locations (spec/isonim-nginx.md,
-## §The isonim_rpc Location: "Backpressure", "Buffer limit"), against real
+## Long-lived streamed responses at isonim_rpc locations (backpressure and
+## the limit on each buffer between two flushes), against real
 ## nginx with the real module (tests/e2e/harness.nim) and the apps of
 ## tests/e2e/apps/stream_app.nim.  One worker process.
 ##

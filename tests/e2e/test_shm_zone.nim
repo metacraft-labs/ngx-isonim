@@ -3,8 +3,7 @@
 ## Application shared-memory zones (src/shm_table.nim, the
 ## `isonim_shm_zone` directive) against a real nginx with four worker
 ## processes and the real module (tests/e2e/harness.nim), driving the async
-## apps of tests/e2e/apps/shm_app.nim over HTTP
-## (spec/isonim-nginx.md, "Shared-Memory Zones for Applications").
+## apps of tests/e2e/apps/shm_app.nim over HTTP.
 ##
 ## * test_shm_zone_is_shared_by_every_worker: a value stored through one
 ##   worker is read, with its version, by every worker; a key never stored
