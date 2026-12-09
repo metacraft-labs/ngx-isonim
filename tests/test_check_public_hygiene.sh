@@ -9,6 +9,11 @@
 #     that are not letters or digits, `_` included (`test_<id>`, `<id>_case`,
 #     in a message, a file's text and a file's name); alone it is refused too
 #     (the control);
+#   - a project-management or specification repository's name (`<name>-pm`,
+#     `<name>-specs`) is refused when joined to a word by `_`, on either side
+#     (`<name>-pm_notes`, `_<name>-specs_draft`), in a message, a file's text
+#     and a file's name; alone it is refused too (the control). Names that
+#     only resemble one (`-pm2_`, `-pmo_`, `_pm_`, `-specsx_`, `-spec_`) pass;
 #   - GitHub's merge subject ("Merge pull request #N from
 #     metacraft-labs/<branch>") is not taken for a private repository, in a
 #     message and in `--commits`; the branch is still read by the other
@@ -39,6 +44,8 @@ fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
 m=M
 ID="IFP-${m}9"        # a planning identifier
 ORG="metacraft""-labs"
+PM="x-p""m"           # a project-management repository's name
+SPECS="y-spec""s"     # a specification repository's name
 
 # check NAME WANT_RC WANT_RE REFUSE_RE -- ARGS...: runs the script with ARGS,
 # from the directory RUN_IN (the current one when unset or empty); the exit code must be WANT_RC, its output must match WANT_RE (when not
@@ -76,6 +83,31 @@ check "id with a letter suffix before _ is refused" 1 "planning-id: 1:${ID}b\$" 
   --message-file "$(message suffix "test: cover ${ID}b_case")"
 check "a clean message passes" 0 "" "check-public-hygiene: .*:" -- \
   --message-file "$(message clean "fix(boundary): re-arm send_timeout on progress")"
+
+# --- -pm and -specs names next to `_` -----------------------------------------
+
+check "pm name alone is refused (control)" 1 "pm-repo: 1:${PM}\$" "" -- \
+  --message-file "$(message pm-alone "docs: see ${PM} notes")"
+check "pm name before _ is refused" 1 "pm-repo: 1:${PM}\$" "" -- \
+  --message-file "$(message pm-before "docs: see ${PM}_notes")"
+check "pm name between _ is refused" 1 "pm-repo: 1:${PM}\$" "" -- \
+  --message-file "$(message pm-between "docs: see _${PM}_notes")"
+check "pm name after _ is refused" 1 "pm-repo: 1:${PM}\$" "" -- \
+  --message-file "$(message pm-after "docs: see notes_${PM}")"
+check "specs name alone is refused (control)" 1 "specs-repo: 1:${SPECS}\$" "" -- \
+  --message-file "$(message specs-alone "docs: see ${SPECS} draft")"
+check "specs name before _ is refused" 1 "specs-repo: 1:${SPECS}\$" "" -- \
+  --message-file "$(message specs-before "docs: see ${SPECS}_draft")"
+check "specs name between _ is refused" 1 "specs-repo: 1:${SPECS}\$" "" -- \
+  --message-file "$(message specs-between "docs: see _${SPECS}_draft")"
+check "specs name after _ is refused" 1 "specs-repo: 1:${SPECS}\$" "" -- \
+  --message-file "$(message specs-after "docs: see draft_${SPECS}")"
+# Near-misses: the name does not end in `-pm` or `-specs` at the `_`.
+for near in "${PM}2_notes" "${PM}o_notes" "x_p""m_notes" "${SPECS}x_draft" \
+  "y-spec_draft" "p""m_notes" "_-p""m_notes"; do
+  check "near-miss ${near} passes" 0 "" "check-public-hygiene: .*:" -- \
+    --message-file "$(message "near-${near}" "docs: see ${near}")"
+done
 
 # --- GitHub's merge subjects ----------------------------------------------------
 
@@ -130,6 +162,13 @@ check "tree: an id between _ in a file is refused" 1 \
 mv "${REPO}/notes.txt" "${REPO}/x_${ID}_notes.txt"
 check "tree: an id between _ in a file name is refused" 1 \
   "\(file name\): planning-id: 1:${ID}\$" "" -- "${REPO}"
+mv "${REPO}/x_${ID}_notes.txt" "${REPO}/draft.txt"
+echo "see _${SPECS}_draft" >"${REPO}/draft.txt"
+check "tree: a specs name between _ in a file is refused" 1 \
+  "draft.txt: specs-repo: 1:${SPECS}\$" "" -- "${REPO}"
+mv "${REPO}/draft.txt" "${REPO}/${PM}_notes.txt"
+check "tree: a pm name before _ in a file name is refused" 1 \
+  "\(file name\): pm-repo: 1:${PM}\$" "" -- "${REPO}"
 
 if ((failures > 0)); then
   echo "${failures} failure(s)"

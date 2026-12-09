@@ -18,8 +18,10 @@
 #                 between characters that are not letters or digits (`_`
 #                 included: one joined to a word by `_`, on either side, is
 #                 refused);
-#   pm-repo       a project-management repository (`<name>-pm`);
-#   specs-repo    a specification repository (`<name>-specs`);
+#   pm-repo       a project-management repository (`<name>-pm`), also when
+#                 joined to a word by `_`, on either side;
+#   specs-repo    a specification repository (`<name>-specs`), also when
+#                 joined to a word by `_`, on either side;
 #   issue-file    a dated issue file of a planning repository
 #                 (`issues/<yyyy>-<mm>-<dd>-<title>`);
 #   plan-file     a milestones plan (`<name>.milestones.org`);
@@ -72,9 +74,10 @@ public_repos=(
   reprobuild
 )
 
-# Matched in a copy of the text where `_` is a space: `\b` then bounds the
-# identifier by what is not a letter or a digit (`_` being a word character,
-# `\b` alone would let one joined to a word by `_` through).
+# These three are matched in a copy of the text where `_` is a space: `\b`
+# then bounds the identifier or name by what is not a letter or a digit (`_`
+# being a word character, `\b` alone would let one joined to a word by `_`
+# through).
 planning_id='\b[A-Z][A-Z0-9]{1,9}-(M[0-9]+[a-z]?|AREQ[0-9]+)\b'
 pm_repo='\b[a-z][a-z0-9-]*-pm\b'
 specs_repo='\b[a-z][a-z0-9-]*-specs\b'
@@ -106,11 +109,9 @@ is_public_repo() {
 # line.
 check_text() {
   local label="$1" file="$2" org="${3:-org}" rule pattern line match
-  while IFS= read -r line; do
-    report "$label: planning-id: $line"
-  done < <(tr '_' ' ' <"$file" | grep -EnoI -- "$planning_id" || true)
-  for rule in pm-repo specs-repo issue-file plan-file home-path; do
+  for rule in planning-id pm-repo specs-repo issue-file plan-file home-path; do
     case "$rule" in
+      planning-id) pattern="$planning_id" ;;
       pm-repo) pattern="$pm_repo" ;;
       specs-repo) pattern="$specs_repo" ;;
       issue-file) pattern="$issue_file" ;;
@@ -119,7 +120,12 @@ check_text() {
     esac
     while IFS= read -r line; do
       report "$label: $rule: $line"
-    done < <(grep -EnoI -- "$pattern" "$file" || true)
+    done < <(
+      case "$rule" in
+        planning-id | pm-repo | specs-repo) tr '_' ' ' <"$file" ;;
+        *) cat "$file" ;;
+      esac | grep -EnoI -- "$pattern" || true
+    )
   done
   if [[ "$org" != no-org ]]; then
     while IFS= read -r line; do
