@@ -14,7 +14,10 @@
 #
 #   planning-id   an internal planning identifier: a milestone (capital
 #                 letters, `-M`, a number, maybe a letter) or a requirement
-#                 (capital letters, `-AREQ`, a number);
+#                 (capital letters, `-AREQ`, a number), wherever it stands
+#                 between characters that are not letters or digits (`_`
+#                 included: one joined to a word by `_`, on either side, is
+#                 refused);
 #   pm-repo       a project-management repository (`<name>-pm`);
 #   specs-repo    a specification repository (`<name>-specs`);
 #   issue-file    a dated issue file of a planning repository
@@ -23,13 +26,21 @@
 #   home-path     an absolute path inside someone's home directory;
 #   org-repo      a repository of the metacraft-labs organisation that is not
 #                 on the allow-list below (add one only after checking that it
-#                 is public);
+#                 is public). In a commit message, the branch that GitHub's
+#                 merge subject names ("Merge pull request #N from
+#                 metacraft-labs/<branch>") is not a repository: this rule
+#                 skips it, and the other rules still read it;
 #   missing-doc   a Markdown file named in the tree that the tree does not
 #                 carry: a citation of a document the reader cannot open (cite
 #                 a public document by its URL instead);
 #   outside-link  a relative Markdown link that leaves the repository.
 #
 # The last two apply to the tree only, not to commit messages.
+#
+# What it cannot catch, by design: a private name written bare (a repository's
+# name without `metacraft-labs/`, a lower-case branch name). Recognising those
+# needs the private names, which a public script must not carry; a check run
+# from the private side covers them.
 #
 # Usage:
 #   scripts/check-public-hygiene.sh [ROOT]          the tracked files, and the
@@ -41,7 +52,12 @@
 #
 # It prints how many files or messages it read and fails when that is zero, so
 # a wrong ROOT or an empty RANGE cannot pass as clean. The pre-commit hook in
-# .pre-commit-config.yaml runs the first form.
+# .pre-commit-config.yaml runs the first form. That form reads untracked files
+# too, as they may be committed next: a scratch file that trips a rule fails
+# every commit until it is moved out of the tree or ignored.
+#
+# tests/test_check_public_hygiene.sh plants each rule's shapes and checks what
+# the script reports.
 
 set -euo pipefail
 
@@ -56,6 +72,9 @@ public_repos=(
   reprobuild
 )
 
+# Matched in a copy of the text where `_` is a space: `\b` then bounds the
+# identifier by what is not a letter or a digit (`_` being a word character,
+# `\b` alone would let one joined to a word by `_` through).
 planning_id='\b[A-Z][A-Z0-9]{1,9}-(M[0-9]+[a-z]?|AREQ[0-9]+)\b'
 pm_repo='\b[a-z][a-z0-9-]*-pm\b'
 specs_repo='\b[a-z][a-z0-9-]*-specs\b'
@@ -81,13 +100,17 @@ is_public_repo() {
   return 1
 }
 
-# check_text LABEL FILE [no-org]: the text rules, on one file's contents. The
-# org-repo rule applies unless the third argument is `no-org`.
+# check_text LABEL FILE [org|no-org|message]: the text rules, on one file's
+# contents. The org-repo rule applies unless the third argument is `no-org`;
+# with `message` it skips the branch of a GitHub merge subject on the first
+# line.
 check_text() {
   local label="$1" file="$2" org="${3:-org}" rule pattern line match
-  for rule in planning-id pm-repo specs-repo issue-file plan-file home-path; do
+  while IFS= read -r line; do
+    report "$label: planning-id: $line"
+  done < <(tr '_' ' ' <"$file" | grep -EnoI -- "$planning_id" || true)
+  for rule in pm-repo specs-repo issue-file plan-file home-path; do
     case "$rule" in
-      planning-id) pattern="$planning_id" ;;
       pm-repo) pattern="$pm_repo" ;;
       specs-repo) pattern="$specs_repo" ;;
       issue-file) pattern="$issue_file" ;;
@@ -104,7 +127,15 @@ check_text() {
       if ! is_public_repo "${match#metacraft-labs/}"; then
         report "$label: org-repo: $line (not on the allow-list of public repositories)"
       fi
-    done < <(grep -EnoI -- "$org_repo" "$file" || true)
+    done < <(
+      if [[ "$org" == message ]]; then
+        # GitHub's subject for a merged pull request names the head branch
+        # by its owner: `metacraft-labs/` there is no repository's name.
+        sed -E '1s%^(Merge pull request #[0-9]+ from )metacraft-labs/%\1%' "$file"
+      else
+        cat "$file"
+      fi | grep -EnoI -- "$org_repo" || true
+    )
   fi
 }
 
@@ -174,7 +205,7 @@ case "${1:-}" in
       scratch="$(mktemp)"
       trap 'rm -f "$scratch"' EXIT
       grep -v '^#' "$message" >"$scratch" || true
-      check_text "commit message" "$scratch"
+      check_text "commit message" "$scratch" message
       echo "check-public-hygiene: read 1 commit message"
     fi
     ;;
@@ -186,7 +217,7 @@ case "${1:-}" in
     while IFS= read -r commit; do
       count=$((count + 1))
       git log -1 --format=%B "$commit" >"$scratch"
-      check_text "commit ${commit:0:12}" "$scratch"
+      check_text "commit ${commit:0:12}" "$scratch" message
     done < <(git rev-list "$range")
     if ((count == 0)); then
       report "no commits in $range"
