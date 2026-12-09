@@ -177,19 +177,19 @@ channels).
 | :--- | :--- | :--- | :--- |
 | `isonim_ssr on\|off` | location | `off` | Renders the location with `isonim_ssr_app`; `off` leaves the request to other handlers |
 | `isonim_ssr_app <name>` | location | none | The app registered as `<name>`; `nginx -t` fails when `isonim_ssr on` has none |
-| `isonim_ssr_hydration on\|off` | location | `on` | Ends the body with IsoNim's hydration bootstrap script, which carries the response's CSP nonce. At an `isonim_rpc` location the module appends nothing and passes the setting to the app |
+| `isonim_ssr_hydration on\|off` | location | `on` | Ends the body with IsoNim's hydration bootstrap script, which carries the response's CSP nonce. At an `isonim_rpc` location the module appends nothing and passes the setting to an async app (`isonim_rpc_app`); the server-function registry does not see it |
 | `isonim_ssr_mode streaming\|buffered` | location | `streaming` | `streaming`: chunked, each flush sent at once; `buffered`: the whole body with `Content-Length` |
 | `isonim_ssr_max_buffer_size <size>` | location | `0` (none) | The largest body, hydration script included; at an `isonim_rpc` location, the largest buffer between two flushes |
 | `isonim_rpc on\|off` | location | `off` | Serves the location with the server-function registry or, with `isonim_rpc_app`, an async app. `nginx -t` fails when it shares a location with `isonim_ssr on` |
 | `isonim_rpc_app <name>` | location | none | The app registered with `registerAsyncApp`; none means the server-function registry |
 | `isonim_rpc_max_body_size <size>` | location | `1m` | Larger request bodies get `413`; `0` means no limit. nginx's `client_max_body_size` applies first |
-| `isonim_rpc_timeout <time>` | location | `60s` | A handler still running then gets `504`; `0` means none |
+| `isonim_rpc_timeout <time>` | location | `60s` | A handler still running then gets `504` while nothing has been sent, and has its connection closed without the last chunk once the response has started (see Responses); `0` means none |
 | `isonim_rpc_header_timeout <time>` | location | `60s` | Only with `isonim_rpc_timeout 0`: a handler that has not sent its response header by then gets `504`; `0` means none |
 | `isonim_shm_zone <name> size=<size> [max_value=<size>]` | http | none | A shared-memory zone, bound with `shmTable("<name>")`. The name is 1 to 64 characters of `[a-z0-9_]`, the size `64k` to `4g`, `max_value` (default `4k`) at most a quarter of the size. `nginx -t` fails on anything else and on a name declared twice |
-| `isonim_boundary on\|off` | server | `off` | Makes the server a Boundary listener, where every request is a channel request. `nginx -t` fails without `ssl_verify_client on` and `isonim_boundary_peer_class` |
-| `isonim_boundary_peer_class <class>` | server | none | The only workload class accepted: 1 to 64 characters of `[a-z0-9_-]` |
-| `isonim_boundary_max_frame <size>` | server | `1m` | The largest frame either way, `1k` to `64m` |
-| `isonim_boundary_min_channels <n>` | server | `2` | The channels a peer should keep to every worker, reported in each handshake; `1` to `64` |
+| `isonim_boundary on\|off` | server | `off` | Makes the server a Boundary listener, where every request is a channel request. `nginx -t` fails without `ssl_verify_client on` and `isonim_boundary_peer_class`, and in an nginx built without `ngx_http_ssl_module` |
+| `isonim_boundary_peer_class <class>` | server | none | The only workload class accepted: 1 to 64 characters of `[a-z0-9_-]`, checked by `nginx -t` in a server with `isonim_boundary on` |
+| `isonim_boundary_max_frame <size>` | server | `1m` | The largest frame either way, `1k` to `64m`, checked by `nginx -t` in a server with `isonim_boundary on` |
+| `isonim_boundary_min_channels <n>` | server | `2` | The channels a peer should keep to every worker, reported in each handshake; `1` to `64`, checked by `nginx -t` in a server with `isonim_boundary on` |
 
 Nested locations inherit the `isonim_ssr*` and `isonim_rpc*` directives.
 
@@ -227,8 +227,9 @@ At an `isonim_rpc` location:
 - On a reload, an exiting worker keeps each request until it is answered or
   `isonim_rpc_timeout` expires. With `isonim_rpc_timeout 0` it keeps a
   request only until its response header is sent (or
-  `isonim_rpc_header_timeout` expires); a long-lived stream then ends with
-  the old worker, and the client has to reconnect.
+  `isonim_rpc_header_timeout` expires), and with both timeouts `0` it keeps
+  no request at all; a long-lived stream then ends with the old worker, and
+  the client has to reconnect.
 
 At an `isonim_boundary` server a channel is `POST /_boundary/v1/channel` over
 HTTP/2 (`505` for HTTP/1.x; `404` for another path, `405` for another
