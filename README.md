@@ -238,7 +238,10 @@ workload URI SAN, `NGX_HTTP_ISONIM_SPIFFE_PREFIX` (in
 naming the node's own app and the class `isonim_boundary_peer_class` accepts;
 otherwise the request gets `403`. The node's own certificate must carry such
 a SAN too (`500` otherwise) and must not have expired (`503`). A channel
-closes when either end's certificate expires.
+closes when either end's certificate expires, and when its peer takes none of
+the output pending for it for nginx's `send_timeout` (each time the peer
+reads, the timeout starts again; frames the application sends do not restart
+it).
 
 ### Single-process mode
 

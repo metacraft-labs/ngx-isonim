@@ -18,7 +18,10 @@
 ## * the connection preface and SETTINGS (push off, a 1 GiB initial
 ##   window), SETTINGS and PING acknowledgements, WINDOW_UPDATE both ways
 ##   (the client returns every byte of window it consumes at once, and
-##   waits for the server's window before it sends), RST_STREAM and GOAWAY;
+##   waits for the server's window before it sends), RST_STREAM and GOAWAY.
+##   A peer connected with a `streamWindow` instead gives the stream that
+##   initial window and returns none of it on its own: it reads at the pace
+##   of its `grantStreamWindow` calls (a slow or a stuck reader);
 ## * request headers in HPACK without the dynamic table and without
 ##   Huffman coding (RFC 7541 §6.1, §6.2.2: indexed and literal-without-
 ##   indexing fields).  Of the response headers only `:status` is decoded:
@@ -51,6 +54,7 @@ type
     connSendWindow: int
     streamSendWindow: int
     peerMaxFrame: int
+    manualStreamWindow: bool ## the stream's window only by grantStreamWindow
     event: Future[void]      ## completed (and replaced) on every change
     writing: Future[void]    ## the last write, so writes never interleave
     reader: Future[void]
@@ -206,7 +210,8 @@ proc readLoop(p: PeerConn) {.async.} =
         if length > 0:
           # Give back the window at once, for the connection and the stream.
           await p.sendFrame(frameWindowUpdate, 0, 0, be32(length))
-          if stream == streamId and (flags and flagEndStream) == 0:
+          if stream == streamId and (flags and flagEndStream) == 0 and
+              not p.manualStreamWindow:
             await p.sendFrame(frameWindowUpdate, 0, streamId, be32(length))
         if stream == streamId and (flags and flagEndStream) != 0:
           p.finish("the node ended the stream")
@@ -294,11 +299,16 @@ proc newPeerContext*(certFile, keyFile, caFile: string;
     raise newException(PeerError, "cannot set ALPN")
 
 proc connectPeer*(ctx: SslContext; host: string; port: int;
-                  timeoutMs = 10_000): Future[PeerConn] {.async.} =
+                  timeoutMs = 10_000;
+                  streamWindow = 0): Future[PeerConn] {.async.} =
   ## Connects and completes the TLS handshake and the HTTP/2 preface.
-  ## Raises `PeerError` when the server did not select h2.
+  ## Raises `PeerError` when the server did not select h2.  With a
+  ## `streamWindow` (> 0) the stream's initial window is that many bytes and
+  ## the peer returns none of it by itself (`grantStreamWindow`); the
+  ## connection's window stays large and returned at once either way.
   let p = PeerConn(sslCtx: ctx, rstCode: -1, connSendWindow: 65535,
                    streamSendWindow: 65535, peerMaxFrame: 16384,
+                   manualStreamWindow: streamWindow > 0,
                    event: newEvent())
   p.sock = newAsyncSocket()
   let connected = p.sock.connect(host, Port(port))
@@ -311,7 +321,8 @@ proc connectPeer*(ctx: SslContext; host: string; port: int;
   # the way, so ALPN's outcome is known after this write.
   var settings = ""
   settings.add "\x00\x02" & be32(0)            # SETTINGS_ENABLE_PUSH 0
-  settings.add "\x00\x04" & be32(ourWindow)    # SETTINGS_INITIAL_WINDOW_SIZE
+  settings.add "\x00\x04" &                    # SETTINGS_INITIAL_WINDOW_SIZE
+    be32(if streamWindow > 0: streamWindow else: ourWindow)
   let w = p.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" &
     frameHeader(settings.len, frameSettings, 0, 0) & settings &
     frameHeader(4, frameWindowUpdate, 0, 0) & be32(ourWindow - 65535))
@@ -403,6 +414,11 @@ proc waitEnded*(p: PeerConn; timeoutMs = 10_000): Future[bool] {.async.} =
 proc waitChangeFor*(p: PeerConn; timeoutMs: int): Future[bool] =
   ## Waits for the next change on the connection (a frame, its end, ...).
   p.waitChange(getMonoTime() + initDuration(milliseconds = timeoutMs))
+
+proc grantStreamWindow*(p: PeerConn; bytes: int): Future[void] =
+  ## Opens the stream's window by `bytes` (a WINDOW_UPDATE): how a peer
+  ## connected with a `streamWindow` reads.
+  p.sendFrame(frameWindowUpdate, 0, streamId, be32(bytes))
 
 proc close*(p: PeerConn) =
   if not p.sock.isClosed:

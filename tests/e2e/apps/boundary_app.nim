@@ -18,8 +18,10 @@
 ##   false, "error": "bcNoChannel" | "bcLost" | "bcTimeout"}`.
 ##   `immediate` says whether the call's future was already finished when
 ##   `boundaryCall` returned;
-## * `send` (`?tag=`): one `boundarySend` of `{"kind": "send", "tag",
-##   "pid", "slot"}`: `{"ok": true}` or `{"ok": false, "error"}`;
+## * `send` (`?tag=&pad=`): one `boundarySend` of `{"kind": "send", "tag",
+##   "pid", "slot"}`, with a `"pad"` of `pad` bytes when `pad` > 0 (a frame
+##   large enough to stay pending behind a slow peer): `{"ok": true}` or
+##   `{"ok": false, "error"}`;
 ## * `detached` (`?batch=&timeout_ms=`): starts one call (frame as for
 ##   `call`, `n` 1) that outlives the request: the answer comes at once,
 ##   and the call's outcome goes to the error log as `boundary_test:
@@ -97,8 +99,12 @@ proc handleBoundary(ctx: RequestContext): Future[void] {.async.} =
         logLine(what))
     answer["started"] = %true
   of "send":
-    let frame = $(%*{"kind": "send", "tag": req.queryParam("tag", ""),
-                     "pid": pid, "slot": slot})
+    var frameJson = %*{"kind": "send", "tag": req.queryParam("tag", ""),
+                       "pid": pid, "slot": slot}
+    let pad = parseInt(req.queryParam("pad", "0"))
+    if pad > 0:
+      frameJson["pad"] = %repeat('x', pad)
+    let frame = $frameJson
     try:
       boundarySend(toBytes(frame))
       answer["ok"] = %true
