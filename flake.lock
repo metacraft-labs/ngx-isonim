@@ -58,11 +58,11 @@
     "isonim": {
       "flake": false,
       "locked": {
-        "lastModified": 1796753151,
-        "narHash": "sha256-WUTeX0TUSz/jME+nN+G8vp+wZeo8YF12f4vFQik3Wp8=",
+        "lastModified": 1796848563,
+        "narHash": "sha256-8lxJZFUJ10AKe6GTCQKea+R6T5y4D46Sob2n/u9vymY=",
         "owner": "metacraft-labs",
         "repo": "isonim",
-        "rev": "bc68b4e1de72030d93e94fd5d41d66e70cbdf3f0",
+        "rev": "c0b00cee8d2e8fe7ce37dd455c6c9082d6cc454b",
         "type": "github"
       },
       "original": {
