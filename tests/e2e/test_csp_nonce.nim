@@ -10,11 +10,16 @@
 ##
 ## * Vacuity guard: every response carries a Content-Security-Policy header
 ##   whose nonce equals the bootstrap script's nonce attribute; all 1,000
-##   nonces are distinct and each decodes to 16 bytes (128 bits).  The
-##   Suspense page's $df scripts carry the same nonce as its header.
-## * Falsifying mutation: a module whose nonce is a fixed value (as when
+##   nonces are distinct and each decodes to 16 bytes (128 bits).
+## * A streamed page (the async `stream_loading` app, whose loading
+##   boundary is answered `defer_ms` after the shell was sent) has exactly
+##   the scripts it should, and every one of them, the late chunk's
+##   included, carries the nonce of its header.
+## * Falsifying mutations: a module whose nonce is a fixed value (as when
 ##   it was read from the location configuration) fails the distinctness
-##   assertion while the header/script agreement still holds.
+##   assertion while the header/script agreement still holds; a streamer
+##   that leaves the nonce off the late chunk's swap script fails the
+##   streamed page's nonce assertion while its script count still holds.
 ##
 ## No mocks.
 ##
@@ -26,7 +31,7 @@ import harness
 const locations = """
     location /csp      { isonim_ssr on; isonim_ssr_app csp; }
     location /csp-b    { isonim_ssr on; isonim_ssr_app csp; isonim_ssr_mode buffered; }
-    location /suspense { isonim_ssr on; isonim_ssr_app suspense; }
+    location /stream-loading/ { isonim_rpc on; isonim_rpc_app stream_loading; }
 """
 
 type Sample = object
@@ -95,6 +100,45 @@ proc entropyFailures(samples: seq[Sample]): seq[string] =
       result.add "response " & $i & ": nonce " & s.headerNonce &
         " carries " & $(bytes.len * 8) & " bits"
 
+const
+  streamedScripts = 5
+    ## The scripts of a `stream_loading` page whose boundary is answered
+    ## after the shell: in the shell, the hydration bootstrap (`_$HY`), the
+    ## swap function (`$dl`) and the answers script that lists the call as
+    ## pending; in the late chunk, the answers script carrying its answer
+    ## and the swap call.  `finishStream` adds none: nothing changed since.
+
+proc streamedPageFailures(n: Nginx): seq[string] =
+  ## Requests a `stream_loading` page whose boundary answers 50 ms after
+  ## the shell and returns what is wrong with it: its CSP header must
+  ## carry one 128-bit nonce, its boundary must really have been streamed
+  ## late (the fallback in the shell, the content in a later template),
+  ## and it must have exactly `streamedScripts` scripts, each carrying the
+  ## header's nonce.
+  let r = curl(["-sS", "-i", n.url("/stream-loading/?defer_ms=50")])
+  if r.exitCode != 0:
+    return @["curl exit " & $r.exitCode & ": " & r.stderr]
+  let resp = splitResponse(r.output)
+  let csp = resp.headers.headerValues("Content-Security-Policy")
+  if csp.len != 1:
+    return @["expected one Content-Security-Policy header, got " & $csp.len]
+  let nonce = cspNonce(csp[0])
+  let bytes = try: base64.decode(nonce) except ValueError: ""
+  if nonce.len != 24 or bytes.len != 16:
+    result.add "nonce '" & nonce & "' is not 128 bits"
+  let fallback = resp.body.find("Loading...")
+  let late = resp.body.find("<template id=\"S:1\">")
+  if fallback < 0 or late < 0 or late < fallback or
+      resp.body.find("id=\"greeting\"", late) < 0:
+    result.add "the boundary was not streamed after the shell"
+  let scripts = resp.body.count("<script")
+  if scripts != streamedScripts:
+    result.add "got " & $scripts & " scripts, expected " & $streamedScripts
+  let withNonce = resp.body.count("<script nonce=\"" & nonce & "\">")
+  if withNonce != scripts:
+    result.add $(scripts - withNonce) & " of " & $scripts &
+      " scripts lack the response's nonce"
+
 suite "test_csp_nonce_differs_per_response":
   let module = testModule()
   let n = startNginx(module, locations)
@@ -111,19 +155,11 @@ suite "test_csp_nonce_differs_per_response":
     check (agreementFailures(samples) & entropyFailures(samples) &
            distinctnessFailures(samples, 100)).len == 0
 
-  test "every script of a Suspense page carries the response's nonce":
+  test "every script of a streamed page carries the response's nonce":
     for i in 0 ..< 20:
-      let r = curl(["-sS", "-i", n.url("/suspense")])
-      check r.exitCode == 0
-      let resp = splitResponse(r.output)
-      let csp = resp.headers.headerValues("Content-Security-Policy")
-      check csp.len == 1
-      let nonce = cspNonce(csp[0])
-      check nonce.len == 24
-      check base64.decode(nonce).len == 16
-      let scripts = resp.body.count("<script")
-      check scripts == 3   # $df definition, the boundary's $df call, _$HY
-      check resp.body.count("<script nonce=\"" & nonce & "\">") == scripts
+      let failures = streamedPageFailures(n)
+      check failures.len == 0
+      if failures.len > 0: echo failures.join("\n")
 
   test "falsifying mutation: a fixed nonce fails the distinctness assertion":
     let mutant = buildMutant("fixed-nonce", "isonim/src/isonim/server/response.nim",
@@ -136,6 +172,22 @@ suite "test_csp_nonce_differs_per_response":
       # The header and the script still agree: the distinctness assertion
       # is the one that catches this mutation.
       check agreementFailures(samples).len == 0
+    finally:
+      m.stop()
+
+  test "falsifying mutation: a late swap script without the nonce is caught":
+    let mutant = buildMutant("late-script-without-nonce",
+      "isonim/src/isonim/ssr/streaming.nim",
+      "scriptOpenTag(ctx.nonce) & \"$dl(\\\"\"",
+      "\"<script>\" & \"$dl(\\\"\"")
+    let m = startNginx(mutant, locations)
+    try:
+      let failures = streamedPageFailures(m)
+      echo "mutant: ", failures.join("; ")
+      # Only the nonce assertion fails: the page still streams its
+      # boundary late, with the same scripts.
+      check failures == @["1 of " & $streamedScripts &
+                          " scripts lack the response's nonce"]
     finally:
       m.stop()
 

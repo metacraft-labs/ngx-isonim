@@ -11,17 +11,12 @@
 ## pending flag said, and a superseded answer is dropped by the primitive,
 ## so no caller counts loads to recognise a stale answer.
 ##
-## NOT RETIRED (yet): the streaming renderer's hand-filled out-of-order
-## boundaries (`ssrSuspense` / `resolveBoundary` of `isonim/ssr/streaming`),
-## and the word "Suspense" in comments that describe them. Neither is in
-## `RetiredIdents`. IsoNim documents `streamLoading` / `finishStream` as
-## their successor, and content that must hydrate is streamed with those
-## (the `stream_loading` end-to-end app). The `suspense` end-to-end app keeps
-## the old pair because its tests drive the synchronous streaming renderer,
-## which returns before the event loop turns, so a `streamLoading` boundary
-## in it could never answer after the shell. If IsoNim retires the pair,
-## both names move into `RetiredIdents` and that app writes its late part
-## with plain flushes.
+## The streaming renderer's hand-filled out-of-order boundaries are retired
+## too: `ssrSuspense` / `resolveBoundary` of `isonim/ssr/streaming`, and
+## `renderToStringAsync` and `SuspenseBoundary` with them. Content that must
+## hydrate is streamed with `streamLoading` / `finishStream` (the
+## `stream_loading` end-to-end app); the synchronous streaming fixture (the
+## `deferred` end-to-end app) writes its late part with plain flushes.
 ##
 ## WHAT THIS CHECKS, over the checkout's own Nim sources (`*.nim`, `*.nims`,
 ## `*.nimble`), tests included:
@@ -156,10 +151,13 @@ const
                    "ownedResourceStates", "SuspenseContext",
                    "newSuspenseContext", "inSuspense", "registerPending",
                    "resolvePending", "useTransition", "startTransition",
-                   "TransitionState"]
+                   "TransitionState", "ssrSuspense", "resolveBoundary",
+                   "renderToStringAsync", "SuspenseBoundary"]
     ## Every exported name of the retired modules that is specific to them
     ## (their generic `loading`, `refresh` and `val` are left out: the
-    ## current primitive and plain signals use the same words).
+    ## current primitive and plain signals use the same words), and the
+    ## retired hand-filled boundary names of `isonim/ssr/streaming` (the
+    ## module itself stays: it defines `streamLoading` / `finishStream`).
   RetiredModules = ["isonim/core/resource", "isonim/core/suspense",
                     "isonim/core/transition", "isonim/server/data_loading"]
   SkippedDirs = ["build", "nimcache", "node_modules", "result"]
@@ -929,8 +927,12 @@ suite "the detectors catch a planted use":
     check retiredUse("  # a mention in a comment: SuspenseContext") == "SuspenseContext"
     check retiredUse("let r = createAsync(fetchUser)") == ""
     check retiredUse("let fd = createAsyncNativeSocket(d)") == ""
-    # The streaming renderer's boundaries are not retired.
-    check retiredUse("  ctx.ssrSuspense(\"<p>Loading...</p>\", nil, \"deferred\")") == ""
+    # The streaming renderer's hand-filled boundaries are retired.
+    check retiredUse("  ctx.ssrSuspense(\"<p>Loading...</p>\", nil, \"deferred\")") == "ssrSuspense"
+    check retiredUse("  sr.ctx.resolveBoundary(\"deferred\", \"<p>later</p>\")") == "resolveBoundary"
+    check retiredUse("let html = waitFor renderToStringAsync(app)") == "renderToStringAsync"
+    check retiredUse("  # a mention in a comment: SuspenseBoundary") == "SuspenseBoundary"
+    check retiredUse("  let b = ctx.streamLoading(\"<p>Loading...</p>\")") == ""
     # In the tree: Nim's identifier equality, quoting and bracket imports,
     # which no text match sees.
     check retiredInCode(@["let r = create_resource(fetchUser)"]) == @["createResource"]
