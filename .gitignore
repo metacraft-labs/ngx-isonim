@@ -27,6 +27,8 @@ tests/test_rpc
 tests/test_shm_table
 tests/test_boundary
 
-# The SSR profile benchmark's binary: `just profile-ssr` builds it, so it is
-# a build output, never tracked.
+# The SSR profile benchmark's binary and its results: every run of
+# `just profile-ssr` rebuilds the one and rewrites the other, so both are
+# build outputs, never tracked (tests/test_build_outputs_are_not_tracked.sh).
 benchmarks/ssr_profile
+benchmarks/results/

@@ -49,6 +49,9 @@ test:
     bash tests/test_build_module_refuses_absent_paths.sh
     # The public-hygiene check refuses each shape it names, and only those.
     bash tests/test_check_public_hygiene.sh
+    # The SSR profile's binary and results are ignored build outputs, never
+    # tracked, and no tracked file is an ELF object.
+    bash tests/test_build_outputs_are_not_tracked.sh
     # The IsoNim code uses no retired resource, suspense or transition API and
     # keeps no hand-written async state (generation counters, pending flags,
     # phase enums) that the framework's async primitive replaces.
@@ -229,7 +232,7 @@ bench-quick:
 
 # Remove nimcache and build artifacts
 clean:
-    rm -rf nimcache build benchmarks/ssr_profile
+    rm -rf nimcache build benchmarks/ssr_profile benchmarks/results
     rm -f tests/test_adapter tests/test_handler tests/test_config
     rm -f tests/test_streaming_handler tests/test_e2e_integration
     rm -f tests/test_isonim_e2e tests/test_request tests/test_response
