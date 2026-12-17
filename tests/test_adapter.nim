@@ -5,12 +5,13 @@
 ## using mock nginx types that track buf allocations, chain structure,
 ## and output filter calls.
 ##
-## Compile with: nim c -r -d:isNginxTest tests/test_adapter.nim
+## Compile with: nim c -r -d:isNginxTest --path:../isonim/src tests/test_adapter.nim
 
 import unittest
 import std/strutils
 import ../src/nginx_types
 import ../src/nginx_adapter
+import ../src/handler
 
 
 suite "nginx Adapter - Write":
@@ -462,3 +463,74 @@ suite "nginx Adapter - Mock Types":
     check mockOutputFilterCalls == 0
     check mockOutputFilterLastChain.isNil
     check mockOutputFilterReturnCode == NGX_OK
+
+
+# ---------------------------------------------------------------------------
+# The response finisher (serve.finish) over the recording sink.
+# isonim_ssr_hydration appends the bootstrap script only for text/html.
+
+proc hydrationReq(): SsrRequest =
+  newSsrRequest("GET", "/health", "/health", "", @[], "127.0.0.1")
+
+proc hydrationOpts(mode: TransportMode): ServeOptions =
+  ServeOptions(appName: "app", hydration: true, mode: mode)
+
+proc serveTyped(contentType, body: string; mode: TransportMode): RecordedResponse =
+  ## A string renderer: the finisher sees the media type before the headers
+  ## go out (buffered, and streaming that has not flushed).
+  let app = stringApp(proc(req: SsrRequest; resp: SsrResponse): string =
+    resp.contentType = contentType
+    body)
+  serveRecorded(hydrationReq(), app, hydrationOpts(mode))
+
+proc serveTypedStream(contentType, body: string): RecordedResponse =
+  ## A streamed response: the first flush commits the media type with the
+  ## headers, and the finisher runs after that.
+  let app = streamingApp(proc(req: SsrRequest; resp: SsrResponse;
+                              outp: ResponseBody) =
+    resp.contentType = contentType
+    outp.write(body)
+    outp.flush())
+  serveRecorded(hydrationReq(), app, hydrationOpts(tmStreaming))
+
+proc scriptAppended(sent, written: string): bool =
+  ## The bootstrap script follows the renderer's bytes.
+  sent.len > written.len and sent.startsWith(written) and "window._$HY" in sent
+
+suite "Hydration script follows the response media type":
+  test "plain_and_json_stay_byte_for_byte_html_still_gets_the_script":
+    ## text/plain and application/json are the bytes the renderer wrote.
+    ## text/html; charset=utf-8 and TEXT/HTML still get the script. The
+    ## streamed cases judge the media type committed with the headers.
+    const plain = "ok\n"
+    const json = """{"ok":true}"""
+    const html = "<p>Hi</p>"
+    for mode in [tmBuffered, tmStreaming]:
+      let text = serveTyped("text/plain", plain, mode)
+      check text.contentType == "text/plain"
+      check text.body == plain
+      let doc = serveTyped("application/json", json, mode)
+      check doc.contentType == "application/json"
+      check doc.body == json
+      let page = serveTyped("text/html; charset=utf-8", html, mode)
+      check page.contentType == "text/html; charset=utf-8"
+      check scriptAppended(page.body, html)
+      let upper = serveTyped("TEXT/HTML", html, mode)
+      check upper.contentType == "TEXT/HTML"
+      check scriptAppended(upper.body, html)
+
+    let text = serveTypedStream("text/plain", plain)
+    check text.headersSent
+    check text.contentType == "text/plain"
+    check text.body == plain
+    let doc = serveTypedStream("application/json", json)
+    check doc.headersSent
+    check doc.contentType == "application/json"
+    check doc.body == json
+    let page = serveTypedStream("text/html; charset=utf-8", html)
+    check page.headersSent
+    check scriptAppended(page.body, html)
+    let upper = serveTypedStream("TEXT/HTML", html)
+    check upper.headersSent
+    check upper.contentType == "TEXT/HTML"
+    check scriptAppended(upper.body, html)
