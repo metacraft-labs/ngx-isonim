@@ -9,7 +9,13 @@
 ## 1. accepts only `GET` and `HEAD` (`405` otherwise);
 ## 2. runs the renderer with the request and a fresh `SsrResponse`;
 ## 3. appends the hydration bootstrap script carrying the response's CSP
-##    nonce (when `isonim_ssr_hydration` is on);
+##    nonce only when `isonim_ssr_hydration` is on and the response media
+##    type is `text/html` (parameters such as charset are ignored; the
+##    comparison is case-insensitive). The script is never appended for a
+##    redirect, a header-only response (HEAD, 204, 304) or any other media
+##    type. A streamed response uses the media type committed with its
+##    headers. A buffered HEAD of an HTML document still counts the script
+##    in Content-Length, matching GET, and sends no body;
 ## 4. enforces `isonim_ssr_max_buffer_size` on the body;
 ## 5. sends the response over the location's transport:
 ##    * **streaming**: the status and headers go out on the renderer's first
@@ -35,6 +41,7 @@
 ## app's response through the same one, so both kinds of location put the
 ## same bytes and buffer flags on nginx's output chain.
 
+import std/strutils
 import nginx_types, config, app_registry
 import isonim/ssr/markers
 
@@ -75,6 +82,9 @@ type
     pending: string      ## accepted, not yet passed to nginx
     total: int           ## body bytes accepted so far
     headersSent: bool
+    committedContentType: string
+      ## Content-Type sent with the headers (empty until then). A streamed
+      ## response's hydration decision uses this, not a later type.
     headerOnly: bool     ## nginx said: no body for this response
     lastRc*: NgxInt
       ## What nginx last answered (NGX_OK, or NGX_AGAIN while it holds
@@ -119,6 +129,7 @@ proc useResponse*(t: Transport; resp: SsrResponse) =
 
 proc commit(t: Transport; contentLength: int64) =
   ## Sends the status and headers.  Called once, before the first body byte.
+  t.committedContentType = t.resp.contentType
   t.resp.markCommitted()
   t.headersSent = true
   let rc = t.sink.sendHeader(t.resp, contentLength)
@@ -196,9 +207,31 @@ proc endBody*(t: Transport; whole: bool) =
   t.send(flush = t.opts.mode == tmStreaming and (wasCommitted or not whole),
          last = true)
 
+proc isHtmlMediaType(contentType: string): bool =
+  ## True when the media type is `text/html`. Parameters (`; charset=...`)
+  ## are ignored and the comparison is case-insensitive.
+  let semi = contentType.find(';')
+  let media = if semi >= 0: contentType[0 ..< semi] else: contentType
+  media.strip.cmpIgnoreCase("text/html") == 0
+
+proc appendHydration(t: Transport): bool =
+  ## The bootstrap script is part of an HTML document only: never a
+  ## redirect, a header-only response (HEAD once nginx has said so, and
+  ## 204 / 304) or any other media type. Headers already on the wire are
+  ## judged by the media type committed with them.
+  if not t.opts.hydration or t.resp.isRedirect or t.headerOnly:
+    return false
+  if t.resp.status == 204 or t.resp.status == 304:
+    return false
+  let contentType =
+    if t.headersSent: t.committedContentType else: t.resp.contentType
+  isHtmlMediaType(contentType)
+
 proc finish(t: Transport) =
-  ## The renderer returned: hydration script, then the end of the body.
-  if t.opts.hydration and not t.resp.isRedirect:
+  ## The renderer returned: the hydration script for an HTML document, then
+  ## the end of the body. A buffered HEAD of an HTML document still counts
+  ## the script in Content-Length (so it matches GET) and sends no body.
+  if t.appendHydration:
     let script = hydrationScript(t.resp.cspNonce)
     t.write(script.toOpenArray(0, script.high))
   t.endBody(whole = t.opts.mode == tmBuffered)

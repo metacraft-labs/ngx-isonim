@@ -67,7 +67,7 @@ nix/
 location /app {
     isonim_ssr on;
     isonim_ssr_app my_app;
-    isonim_ssr_hydration on;          # bootstrap script with a per-response CSP nonce
+    isonim_ssr_hydration on;          # text/html only: bootstrap script, per-response CSP nonce
     isonim_ssr_mode streaming;        # default; or: buffered
     isonim_ssr_max_buffer_size 1m;    # 0 (default) = unlimited
 }
@@ -177,7 +177,7 @@ channels).
 | :--- | :--- | :--- | :--- |
 | `isonim_ssr on\|off` | location | `off` | Renders the location with `isonim_ssr_app`; `off` leaves the request to other handlers |
 | `isonim_ssr_app <name>` | location | none | The app registered as `<name>`; `nginx -t` fails when `isonim_ssr on` has none |
-| `isonim_ssr_hydration on\|off` | location | `on` | Ends the body with IsoNim's hydration bootstrap script, which carries the response's CSP nonce. At an `isonim_rpc` location the module appends nothing and passes the setting to an async app (`isonim_rpc_app`); the server-function registry does not see it |
+| `isonim_ssr_hydration on\|off` | location | `on` | Appends IsoNim's hydration bootstrap script (with the response's CSP nonce) only when the response media type is `text/html`, ignoring parameters such as charset and comparing case-insensitively. Never for a redirect, a header-only response (HEAD, 204, 304) or any other media type. A streamed response uses the media type committed with its headers. At an `isonim_rpc` location the module appends nothing and passes the setting to an async app (`isonim_rpc_app`); the server-function registry does not see it |
 | `isonim_ssr_mode streaming\|buffered` | location | `streaming` | `streaming`: chunked, each flush sent at once; `buffered`: the whole body with `Content-Length` |
 | `isonim_ssr_max_buffer_size <size>` | location | `0` (none) | The largest body, hydration script included; at an `isonim_rpc` location, the largest buffer between two flushes |
 | `isonim_rpc on\|off` | location | `off` | Serves the location with the server-function registry or, with `isonim_rpc_app`, an async app. `nginx -t` fails when it shares a location with `isonim_ssr on` |
@@ -202,9 +202,18 @@ At an `isonim_ssr` location:
 - The response carries the renderer's status, content type, headers and
   cookies (`200` and `text/html; charset=utf-8` when it sets none). A
   redirect has no body; `HEAD`, `204` and `304` get the headers only.
-- The module puts the response's nonce on its own script. The
-  `Content-Security-Policy` header is the renderer's to set
-  (`resp.cspNonceSource`).
+- The hydration script (`isonim_ssr_hydration`, default on) is appended
+  only when the response media type is `text/html`. Parameters such as
+  charset are ignored and the comparison is case-insensitive, so
+  `text/html; charset=utf-8` and `TEXT/HTML` get the script and
+  `text/plain` and `application/json` do not: those bodies are the bytes
+  the renderer wrote. It is never appended for a redirect, a header-only
+  response (`HEAD`, `204`, `304`) or any other media type. A streamed
+  response uses the media type committed with its headers. The script
+  carries the response's CSP nonce. The `Content-Security-Policy` header
+  is the renderer's to set (`resp.cspNonceSource`). A `HEAD` of an HTML
+  document sends no body; its `Content-Length` is that of the `GET`
+  representation, script included.
 - An unknown app, a renderer that raises, or a body over
   `isonim_ssr_max_buffer_size` gets `500` while nothing has been sent. Once
   a streamed response has started, the connection is closed with the chunked
