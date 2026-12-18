@@ -44,6 +44,20 @@ proc nonceOf(body: string): string =
   let s = start + "<script nonce=\"".len
   body[s ..< body.find('"', s)]
 
+proc typed(contentType, body: string): AppEntry =
+  ## A renderer that answers `body` as `contentType`.
+  stringApp(proc(req: SsrRequest; resp: SsrResponse): string =
+    resp.contentType = contentType
+    body)
+
+proc typedFlushed(contentType, body: string): AppEntry =
+  ## The same, streamed: its flush commits the type with the headers before
+  ## the renderer returns.
+  streamingApp(proc(req: SsrRequest; resp: SsrResponse; outp: ResponseBody) =
+    resp.contentType = contentType
+    outp.write(body)
+    outp.flush())
+
 const bothModes = [tmBuffered, tmStreaming]
 
 # ---------------------------------------------------------------------------
@@ -160,6 +174,54 @@ suite "Pipeline - hydration script and CSP nonce":
         opts(mode, hydration = true)).body
       check "window._$HY" notin serveRecorded(getReq(), page("x"),
         opts(mode, hydration = false)).body
+
+  test "non_html_bodies_are_sent_byte_for_byte":
+    ## A health answer, a JSON document: no script, nothing added, whether
+    ## the finisher runs before the headers go out or after a flush has
+    ## sent them.
+    for (ctype, body) in [("text/plain", "ok\n"),
+                          ("text/plain; charset=utf-8", "ok\n"),
+                          ("application/json", """{"ok":true}"""),
+                          ("application/xhtml+xml", "<p/>"),
+                          ("text/htmlx", "<p/>")]:
+      for mode in bothModes:
+        let rec = serveRecorded(getReq(), typed(ctype, body),
+                                opts(mode, hydration = true))
+        check rec.contentType == ctype
+        check rec.body == body
+        if mode == tmBuffered:
+          check rec.contentLength == body.len
+      let streamed = serveRecorded(getReq(), typedFlushed(ctype, body),
+                                   opts(tmStreaming, hydration = true))
+      check streamed.contentType == ctype
+      check streamed.body == body
+
+  test "html_bodies_get_the_script_whatever_the_parameters_and_case":
+    for ctype in ["text/html", "text/html; charset=utf-8", "TEXT/HTML",
+                  "Text/Html;charset=UTF-8", "text/html ; charset=utf-8"]:
+      for mode in bothModes:
+        let rec = serveRecorded(getReq(), typed(ctype, "<p>Hi</p>"),
+                                opts(mode, hydration = true))
+        check rec.contentType == ctype
+        check rec.body.startsWith("<p>Hi</p><script nonce=")
+        check "window._$HY" in rec.body
+      let streamed = serveRecorded(getReq(), typedFlushed(ctype, "<p>Hi</p>"),
+                                   opts(tmStreaming, hydration = true))
+      # The flush sent the headers and the body before the renderer returned.
+      check streamed.sends.len >= 2 and streamed.sends[0].data == "<p>Hi</p>"
+      check streamed.body.startsWith("<p>Hi</p><script nonce=")
+      check "window._$HY" in streamed.body
+
+  test "204_and_304_count_no_script":
+    ## nginx sends no body for them; a buffered one is committed with the
+    ## length of what the renderer wrote, without a script nobody receives.
+    for code in [204, 304]:
+      let app = stringApp(proc(req: SsrRequest; resp: SsrResponse): string =
+        resp.status = code
+        "")
+      let rec = serveRecorded(getReq(), app, opts(tmBuffered, hydration = true))
+      check rec.status == code
+      check rec.contentLength == 0
 
   test "script_nonce_is_128_random_bits_per_response":
     var nonces: seq[string]

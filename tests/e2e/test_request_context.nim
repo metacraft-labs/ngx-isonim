@@ -17,6 +17,10 @@
 ##   as set.
 ## * Negative control: a renderer that sets nothing gets 200 with the
 ##   default content type and none of the shaped headers.
+## * With hydration on, a `text/plain` or `application/json` body reaches
+##   the client byte for byte, and a `text/html` one (any parameters, any
+##   case) ends with the hydration script; a module that appends it to
+##   every body fails only the non-HTML checks.
 ## * Falsifying mutation: a module whose request object drops the Cookie
 ##   header fails the cookie-echo assertion (and only the request-field
 ##   assertions), built from the sources by `buildMutant`.
@@ -105,6 +109,31 @@ proc get(n: Nginx; path: string): tuple[r: CurlResult,
 const shapedHeaderNames = ["Set-Cookie", "Cache-Control", "Vary",
   "Content-Security-Policy", "Location", "X-Shaped"]
 
+proc hydrationOnlyOnHtml(n: Nginx): seq[string] =
+  ## Returns the failed expectations: a non-HTML body is the echo page
+  ## byte for byte (no script, Content-Length its length when buffered); an
+  ## HTML one, whatever its parameters and case, ends with the script.
+  const pageEnd = "</div></body></html>"
+  const scriptEnd = "</script><!--xs-->"
+  for v in variants:
+    for ctype in ["text/plain", "text/plain%3B%20charset=utf-8",
+                  "application/json"]:
+      let (r, _, headers, body) = n.get("/ctx/" & v & "/p?content_type=" & ctype)
+      let what = "non-HTML " & ctype & " at " & v & ": "
+      if r.exitCode != 0: result.add what & "curl failed"
+      if not body.endsWith(pageEnd) or "<script" in body:
+        result.add what & "body altered: " & body[max(0, body.len - 60) .. ^1]
+      if v.startsWith("b-") and headers.headerValues("Content-Length") != @[$body.len]:
+        result.add what & "Content-Length " & $headers.headerValues("Content-Length")
+    for ctype in ["text/html", "text/html%3B%20charset=utf-8", "TEXT/HTML",
+                  "Text/Html%3Bcharset=UTF-8"]:
+      let (r, _, _, body) = n.get("/ctx/" & v & "/p?content_type=" & ctype)
+      let what = "HTML " & ctype & " at " & v & ": "
+      if r.exitCode != 0: result.add what & "curl failed"
+      if (pageEnd & "<script nonce=") notin body or
+          "window._$HY" notin body or not body.endsWith(scriptEnd):
+        result.add what & "no script: " & body[max(0, body.len - 60) .. ^1]
+
 suite "test_renderer_receives_request_and_shapes_response":
   let module = testModule()
   let n = startNginx(module, locations)
@@ -184,6 +213,25 @@ suite "test_renderer_receives_request_and_shapes_response":
       for name in shapedHeaderNames:
         check headers.headerValues(name).len == 0
       check "data-echo=" in body
+
+  test "only an HTML body gets the hydration script":
+    ## isonim_ssr_hydration is on (the default) at every location.  The
+    ## echo page ends with `</div></body></html>`; the streamed variants
+    ## flush half of it, committing the type, before the renderer returns.
+    check hydrationOnlyOnHtml(n).len == 0
+
+  test "falsifying mutation: appending to every body fails the non-HTML checks":
+    let mutant = buildMutant("hydrate-every-body", "src/serve.nim",
+      "  if t.wantsHydration:",
+      "  if t.opts.hydration and not t.resp.isRedirect:")
+    let m = startNginx(mutant, locations)
+    try:
+      let failures = hydrationOnlyOnHtml(m)
+      for v in variants:
+        check failures.anyIt(("at " & v & ":") in it)
+      check failures.allIt("non-HTML" in it)
+    finally:
+      m.stop()
 
   test "shaping after the first streamed flush is refused and logged":
     let r = curl(["-sS", "-i", n.url("/ctx/s-stream/p?late_header=1")])

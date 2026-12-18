@@ -9,7 +9,12 @@
 ## 1. accepts only `GET` and `HEAD` (`405` otherwise);
 ## 2. runs the renderer with the request and a fresh `SsrResponse`;
 ## 3. appends the hydration bootstrap script carrying the response's CSP
-##    nonce (when `isonim_ssr_hydration` is on);
+##    nonce when `isonim_ssr_hydration` is on and the response is an HTML
+##    document: its media type is `text/html` (parameters ignored, any
+##    case) and it is not a redirect, a 204 or a 304.  Any other body goes
+##    out byte for byte as the renderer wrote it.  A streamed response is
+##    judged by the type committed with its headers; a buffered HEAD counts
+##    the script in its Content-Length, as the GET does, and sends no body;
 ## 4. enforces `isonim_ssr_max_buffer_size` on the body;
 ## 5. sends the response over the location's transport:
 ##    * **streaming**: the status and headers go out on the renderer's first
@@ -35,6 +40,7 @@
 ## app's response through the same one, so both kinds of location put the
 ## same bytes and buffer flags on nginx's output chain.
 
+import std/strutils
 import nginx_types, config, app_registry
 import isonim/ssr/markers
 
@@ -196,9 +202,27 @@ proc endBody*(t: Transport; whole: bool) =
   t.send(flush = t.opts.mode == tmStreaming and (wasCommitted or not whole),
          last = true)
 
+proc isHtmlMediaType(contentType: string): bool =
+  ## The media type is `text/html`: parameters (`; charset=...`) are
+  ## ignored and the comparison is case-insensitive (RFC 9110 §8.3.1).
+  let semi = contentType.find(';')
+  let media = if semi >= 0: contentType[0 ..< semi] else: contentType
+  cmpIgnoreCase(media.strip, "text/html") == 0
+
+proc wantsHydration(t: Transport): bool =
+  ## The bootstrap script belongs in an HTML document only: never in a
+  ## redirect, a 204 or 304, a response nginx already said has no body
+  ## (a streamed HEAD), or a body of any other media type.  A streamed
+  ## response is judged by the type its headers went out with:
+  ## SsrResponse refuses a new content type after the commit point.
+  t.opts.hydration and not t.resp.isRedirect and not t.headerOnly and
+    t.resp.status notin [204, 304] and isHtmlMediaType(t.resp.contentType)
+
 proc finish(t: Transport) =
-  ## The renderer returned: hydration script, then the end of the body.
-  if t.opts.hydration and not t.resp.isRedirect:
+  ## The renderer returned: the hydration script for an HTML document, then
+  ## the end of the body.  A buffered HEAD still counts the script in its
+  ## Content-Length, as the GET does, and sends no body.
+  if t.wantsHydration:
     let script = hydrationScript(t.resp.cspNonce)
     t.write(script.toOpenArray(0, script.high))
   t.endBody(whole = t.opts.mode == tmBuffered)
