@@ -34,7 +34,7 @@ concurrency:
 jobs:
   test-e2e:
     name: test-e2e (linux-x64)
-    runs-on: [self-hosted, linux, x64]
+    runs-on: [self-hosted, linux, x64, ephemeral]
     # Measured locally: ~6 minutes (module builds, including the mutant and
     # debug builds, dominate). Wide margin for a cold Nix store.
     timeout-minutes: 60
