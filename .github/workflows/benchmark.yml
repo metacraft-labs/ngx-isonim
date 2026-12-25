@@ -17,6 +17,7 @@ concurrency:
 jobs:
   module-benchmarks:
     name: nginx Module Metrics
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Single Linux Nix class: metric collection auto-pushes to the
     # gh-pages baseline, which must not race across parallel legs.
     runs-on: [self-hosted, linux, x64]
@@ -60,6 +61,7 @@ jobs:
 
   response-benchmarks:
     name: Response Size Metrics
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Single Linux Nix class: metric collection auto-pushes to the
     # gh-pages baseline, which must not race across parallel legs.
     runs-on: [self-hosted, linux, x64]
