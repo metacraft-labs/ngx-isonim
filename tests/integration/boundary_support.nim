@@ -108,9 +108,12 @@ proc boundaryServer(bport: int; extra = ""; http2 = true;
   "  }\n"
 
 proc startNode(module: string; extra = ""; http2 = true;
-               nodeCert = pki.node; httpExtra = ""): Node =
+               nodeCert = pki.node; httpExtra = "";
+               workerCount = workers): Node =
   ## `httpExtra` goes into the http block (e.g. a `proxy_cache_path`, whose
   ## cache manager and loader processes nginx starts beside the workers).
+  ## `workerCount` workers (eight by default; one makes every app request
+  ## reach the worker that holds the test's one channel).
   ##
   ## The Boundary listener's port, like startNginx's own, can be taken
   ## between `freePort` and nginx's bind: such a start is retried on a
@@ -119,7 +122,8 @@ proc startNode(module: string; extra = ""; http2 = true;
   for attempt in 1 .. attempts:
     result.bport = freePort()
     try:
-      result.nginx = startNginx(module, appLocations, workerProcesses = workers,
+      result.nginx = startNginx(module, appLocations,
+        workerProcesses = workerCount,
         httpConf = "  keepalive_requests 1000000;\n" & httpExtra &
           boundaryServer(result.bport, extra, http2, nodeCert = nodeCert),
         listenOptions = "reuseport")
@@ -210,6 +214,9 @@ type
     arrival: Table[string, seq[int]]
     replied: Table[string, seq[int]]
     holdReplies: bool
+    streamWindow: int
+      ## > 0: each channel's stream window, opened only by the test
+      ## (h2_peer's `grantStreamWindow`); 0: returned at once
 
 proc newFleet(n: Node; cert = pki.writer): Fleet =
   Fleet(ctx: newPeerContext(cert.pem, cert.key, pki.ca.pem), port: n.bport,
@@ -252,7 +259,8 @@ proc serve(f: Fleet; ch: Chan) {.async.} =
 
 proc openOne(f: Fleet): Future[Chan] {.async.} =
   ## One more connection and channel; raises when the node refuses it.
-  let conn = await connectPeer(f.ctx, "127.0.0.1", f.port)
+  let conn = await connectPeer(f.ctx, "127.0.0.1", f.port,
+                               streamWindow = f.streamWindow)
   let st = await conn.openStream(f.authority)
   if st != 200:
     conn.close()

@@ -27,6 +27,7 @@ concurrency:
 jobs:
   reprobuild:
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -50,30 +51,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone the
-      # organisation's private repositories.  GitHub free plan restricts
-      # org-level secrets with visibility ALL from being readable in private
-      # repos, so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the checkout of the (private)
-      # workspace-lock manifests can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - name: Setup dev env (reprobuild flavor)
         # setup-dev-env clones the siblings listed in .github/sibling-repos
         # (codetracer-trace-format, codetracer-trace-format-nim) at the
         # workspace-lock-pinned revisions before materialising the env.
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         with:
           env-flavor: reprobuild
-          gh-token: ${{ steps.ci_token.outputs.token }}
 
       - name: repro build
         # Builds the conventional `build` collection declared in

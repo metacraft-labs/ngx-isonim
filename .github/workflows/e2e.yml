@@ -34,28 +34,18 @@ concurrency:
 jobs:
   test-e2e:
     name: test-e2e (linux-x64)
-    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, x64, ephemeral]
     # Measured locally: ~6 minutes (module builds, including the mutant and
     # debug builds, dominate). Wide margin for a cold Nix store.
     timeout-minutes: 60
     steps:
-      # The sibling clones and the private workspace-lock manifest need an
-      # installation token from the CI Token Provider app.
-      - name: Generate CI token
-        id: app-token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - uses: actions/checkout@v4
 
       - name: Setup dev env (clones .github/sibling-repos)
-        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
+        uses: metacraft-labs/metacraft-github-actions/setup-dev-env@34504b1dd1d8f5d67dee2c3c24026960e754d591
         with:
           env-flavor: nix
-          gh-token: ${{ steps.app-token.outputs.token }}
           substituters: ${{ vars.SUBSTITUTERS }}
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
 

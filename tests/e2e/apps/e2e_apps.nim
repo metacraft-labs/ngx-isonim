@@ -8,8 +8,8 @@
 ##   response from query parameters (test_request_context.nim).
 ## * `routed`: per-request routing through IsoNim's SSR router.
 ## * `csp`: a CSP header carrying the response's nonce (test_csp_nonce.nim).
-## * `suspense`: IsoNim Suspense streaming with a deferred boundary
-##   (test_streaming_debug.sh).
+## * `deferred`: a synchronous streaming page whose shell is sent before
+##   its late part (test_streaming_debug.sh).
 ## * `sized`: a body of a requested size, written in flushed 1 KiB parts
 ##   (test_max_buffer_size.nim).
 ## * `async_dashboard`, `boom`: the legacy streaming fixture and a renderer
@@ -97,7 +97,7 @@ proc echoPage(req: SsrRequest): string =
     "\"></div></body></html>"
 
 proc spin(ms: int) =
-  ## Stands in for a boundary whose data takes `ms` of work to produce.
+  ## Stands in for a late part whose data takes `ms` of work to produce.
   ## It deliberately occupies the worker: the test measures that the shell
   ## reached the client before this work finished.
   if ms <= 0: return
@@ -149,22 +149,23 @@ proc registerE2eApps*() =
       "; object-src 'none'; base-uri 'none'")
     "<html><body><h1>CSP</h1></body></html>")
 
-  registerStreamingApp("suspense",
+  registerStreamingApp("deferred",
     proc(req: SsrRequest; resp: SsrResponse; body: ResponseBody) =
+      # The shell goes out through IsoNim's streaming renderer, which
+      # flushes it at once; the late part is written and flushed after
+      # `defer_ms` of work.  A synchronous renderer returns before the
+      # worker's event loop turns, so the late part is plain markup:
+      # content that must hydrate is streamed by an async app instead
+      # (`stream_loading`).
       let deferMs = parseInt(req.queryParam("defer_ms", "0"))
-      resp.setHeader("Content-Security-Policy",
-        "default-src 'none'; script-src " & resp.cspNonceSource)
-      let sr = renderToStream(
+      discard renderToStream(
         proc(ctx: StreamContext): string =
-          "<!DOCTYPE html><html><body><h1 id=\"shell\">Shell</h1>" &
-            ctx.ssrSuspense("<p>Loading...</p>", nil, "deferred") &
-            "</body></html>",
-        body.outputStream,
-        # The $df scripts must carry the response's CSP nonce too.
-        StreamOptions(nonce: resp.cspNonce))
+          "<!DOCTYPE html><html><body><h1 id=\"shell\">Shell</h1>",
+        body.outputStream)
       spin(deferMs)
-      sr.ctx.resolveBoundary("deferred",
-        "<p id=\"deferred-content\">Deferred content</p>"))
+      body.write("<p id=\"deferred-content\">Deferred content</p>" &
+        "</body></html>")
+      body.flush())
 
   registerStreamingApp("sized",
     proc(req: SsrRequest; resp: SsrResponse; body: ResponseBody) =

@@ -47,6 +47,8 @@ test:
     nim c -r tests/test_nimcache_is_worktree_local.nim
     # The module is built from the declared Nim path roots or not at all.
     bash tests/test_build_module_refuses_absent_paths.sh
+    # The public-hygiene check refuses each shape it names, and only those.
+    bash tests/test_check_public_hygiene.sh
     # The IsoNim code uses no retired resource, suspense or transition API and
     # keeps no hand-written async state (generation counters, pending flags,
     # phase enums) that the framework's async primitive replaces.

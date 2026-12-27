@@ -2218,9 +2218,20 @@ ngx_http_isonim_boundary_reclaim(ngx_http_isonim_bch_t *ch)
 }
 
 /* After an output filter call: reclaim, and keep send_timeout running
- * while output is pending, as ngx_http_writer does. */
+ * while output is pending.
+ *
+ * send_timeout is measured from the peer's last progress, as nginx
+ * documents it ("set only between two successive write operations",
+ * https://nginx.org/en/docs/http/ngx_http_core_module.html#send_timeout)
+ * and as ngx_http_writer and ngx_http_isonim_rpc_arm measure it: a write
+ * event (the peer read, or opened the stream's window) re-arms the timer,
+ * so a slow peer that keeps reading keeps its channel.  A frame the
+ * application sends (`progress` 0) only arms a timer that is not running:
+ * re-arming there would keep a peer that has stopped reading alive for as
+ * long as the application sends, while its frames pile up in memory. */
 static ngx_int_t
-ngx_http_isonim_boundary_after_output(ngx_http_isonim_bch_t *ch, ngx_int_t rc)
+ngx_http_isonim_boundary_after_output(ngx_http_isonim_bch_t *ch, ngx_int_t rc,
+    ngx_uint_t progress)
 {
     ngx_http_request_t        *r = ch->request;
     ngx_event_t               *wev = r->connection->write;
@@ -2238,7 +2249,7 @@ ngx_http_isonim_boundary_after_output(ngx_http_isonim_bch_t *ch, ngx_int_t rc)
     ngx_http_isonim_boundary_reclaim(ch);
 
     if (r->buffered || r->postponed || r->connection->buffered || r->out) {
-        if (!wev->timer_set) {
+        if (progress || !wev->timer_set) {
             clcf = ngx_http_get_module_loc_conf(r, ngx_http_core_module);
             ngx_add_timer(wev, clcf->send_timeout);
         }
@@ -2301,7 +2312,7 @@ ngx_http_isonim_boundary_send(void *channel, const u_char *data, size_t len)
     out.buf = b;
     out.next = NULL;
     rc = ngx_http_output_filter(r, &out);
-    return ngx_http_isonim_boundary_after_output(ch, rc);
+    return ngx_http_isonim_boundary_after_output(ch, rc, 0);
 }
 
 /* Called from Nim: close the channel (a protocol violation by the
@@ -2517,7 +2528,8 @@ ngx_http_isonim_boundary_read(ngx_http_request_t *r)
     /* A channel may be idle for as long as it lives: client_body_timeout
      * (which nginx re-arms on every read) does not apply to it.  A dead
      * peer is noticed by the connection (and a stuck one by send_timeout
-     * on writes). */
+     * on writes: one that takes nothing of its pending output for that
+     * long). */
     if (r->connection->read->timer_set) {
         ngx_del_timer(r->connection->read);
     }
@@ -2549,8 +2561,10 @@ ngx_http_isonim_boundary_write(ngx_http_request_t *r)
         return;
     }
 
+    /* The write event: the peer made progress (nginx posts it when the
+     * stream's window opens or its queued frames were written). */
     rc = ngx_http_output_filter(r, NULL);
-    (void) ngx_http_isonim_boundary_after_output(ch, rc);
+    (void) ngx_http_isonim_boundary_after_output(ch, rc, 1);
 }
 
 /* The body reading has started (no buffering: at once).  Answer 200,
@@ -2605,7 +2619,7 @@ ngx_http_isonim_boundary_opened(ngx_http_request_t *r)
     out.buf = b;
     out.next = NULL;
     rc = ngx_http_output_filter(r, &out);
-    if (ngx_http_isonim_boundary_after_output(ch, rc) != NGX_OK) {
+    if (ngx_http_isonim_boundary_after_output(ch, rc, 0) != NGX_OK) {
         ngx_http_isonim_boundary_close(ch);
         return;
     }

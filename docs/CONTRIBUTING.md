@@ -300,20 +300,23 @@ registerApp("my_app", proc(req: SsrRequest; resp: SsrResponse): string =
 )
 ```
 
-A streaming renderer writes through a `ResponseBody`; IsoNim's Suspense
-streaming takes its faststreams view:
+A streaming renderer writes through a `ResponseBody`, and IsoNim's
+`renderToStream` takes its faststreams view. Each `flush` sends what was
+written so far:
 
 ```nim
 registerStreamingApp("my_stream", proc(req: SsrRequest; resp: SsrResponse;
                                        body: ResponseBody) =
-  let sr = renderToStream(shell, body.outputStream,
-                          StreamOptions(nonce: resp.cspNonce))
-  sr.ctx.resolveBoundary("b1", "<p>later</p>")
+  discard renderToStream(shell, body.outputStream,
+                         StreamOptions(nonce: resp.cspNonce))
+  body.write("<p>later</p></body></html>")
+  body.flush()
 )
 ```
 
-A boundary filled that way is not hydrated: the client builds its content
-anew. Content that must hydrate is streamed with IsoNim's `streamLoading`, a
+A synchronous renderer returns before the worker's event loop turns, so it
+cannot wait for a value that answers later. Content that arrives after the
+shell is streamed with IsoNim's `streamLoading`, a
 loading boundary over async values: the shell carries its fallback, and when
 the values answer on the server the content follows in a later chunk, keyed
 as the shell would have keyed it, with the answers the client needs (an

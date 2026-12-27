@@ -5,14 +5,14 @@
 #
 # Builds the module in debug mode (Nim's default checks and stack traces, C
 # at -O0 -g), starts nginx WITHOUT choosing a handler (no isonim_ssr_mode,
-# so the default applies), and requests a page with a deferred Suspense
-# boundary 500 times: 270 sequential, 20 timed, 150 concurrent (6 batches of
+# so the default applies), and requests a page with a deferred late part
+# 500 times: 270 sequential, 20 timed, 150 concurrent (6 batches of
 # 25), and 30 that the client aborts mid-response, each followed by a normal
 # request that must be served once the worker has finished the aborted one.
 #
 # Vacuity guard: every completed response is chunked and ends with the
 # terminating chunk; the shell arrives before the deferred content (in byte
-# order on every response, and in time on the timed ones: the boundary's
+# order on every response, and in time on the timed ones: the late part's
 # data takes 150 ms to produce, and the shell must reach the client at least
 # 100 ms before the deferred content); no request hangs past a 5 s timeout;
 # and the worker's open file descriptor count returns to its baseline.
@@ -22,10 +22,10 @@
 # the chunked body unterminated and the client waited forever.  That
 # happened in debug and release builds alike.
 #
-# The `suspense` app (tests/e2e/apps/e2e_apps.nim) renders the shell with
+# The `deferred` app (tests/e2e/apps/e2e_apps.nim) renders the shell with
 # IsoNim's renderToStream, spins for `defer_ms` (standing in for slow data;
-# it is the time the test measures, not a synchronisation), then resolves
-# the boundary.
+# it is the time the test measures, not a synchronisation), then writes and
+# flushes the late part.
 #
 # No mocks: real nginx, real module, real curl.
 #
@@ -116,7 +116,7 @@ http {
   server {
     listen 127.0.0.1:${PORT};
     # No isonim_ssr_mode: the module's default transport is under test.
-    location /page { isonim_ssr on; isonim_ssr_app suspense; }
+    location /page { isonim_ssr on; isonim_ssr_app deferred; }
   }
 }
 EOF
@@ -201,7 +201,7 @@ if [ "${bad}" -eq 0 ]; then pass "270 sequential responses complete, chunked, sh
 
 # --- 20 timed --------------------------------------------------------------
 
-echo "--- 20 timed requests (boundary data takes 150 ms) ---"
+echo "--- 20 timed requests (late part data takes 150 ms) ---"
 bad=0
 for i in $(seq 1 20); do
   # Each line is stamped when curl hands it over (-N: no buffering).
@@ -246,7 +246,7 @@ bad=0
 bad_after=0
 for i in $(seq 1 30); do
   # The client gives up after 100 ms, while the worker is still producing
-  # the boundary (300 ms): the shell has been sent, the rest has not.
+  # the late part (300 ms): the shell has been sent, the rest has not.
   curl -sS --raw --max-time 0.1 -o "${WORK}/abort.b" "${URL}?defer_ms=300&a=${i}" 2>/dev/null
   rc=$?
   if [ "${rc}" -ne 28 ] || ! grep -q 'id="shell"' "${WORK}/abort.b" ||

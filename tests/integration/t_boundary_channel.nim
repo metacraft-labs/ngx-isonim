@@ -41,6 +41,13 @@
 ##   prefix (its temp paths included), and a peer that connects later
 ##   receives only what was sent after it connected.  Mutant: frames queued
 ##   for a future channel.
+## * test_boundary_send_timeout_measures_progress: with `send_timeout 2s`
+##   and one worker, a peer that reads a large frame one window at a time,
+##   staying behind for three times `send_timeout`, keeps its channel; a
+##   peer that stops reading loses it at `send_timeout`, though the app keeps
+##   sending to it.  Mutants: the timer armed once and never re-armed (the
+##   slow peer loses its channel); the timer re-armed by every frame the app
+##   sends too (the stuck peer keeps it).
 ## * Also: the channel closes when the peer's certificate expires; a reload
 ##   keeps an old worker's channel until its call in flight is answered
 ##   (mutant: no hold, and the old worker exits with the call in flight); a
@@ -66,7 +73,9 @@
 ##
 ## Synchronization, never sleeps: every wait is for a condition (a frame, a
 ## stream's end, a worker's pid, a status the app reports), polled on the
-## event loop with a deadline.
+## event loop with a deadline.  The one timed wait is the slow peer's pace
+## in test_boundary_send_timeout_measures_progress: how fast it reads is
+## what that test is about.
 ##
 ## Run: nim c -r tests/integration/t_boundary_channel.nim  (in the dev
 ## shell; `just test-boundary`).  The negative control needs an nginx built
@@ -701,6 +710,153 @@ suite "boundary channel lifetime":
     check waitFor ch.conn.waitEnded(10_000)
     check n.nginx.errorLogText.contains("a frame of 4097 bytes exceeds " &
       "isonim_boundary_max_frame (4096)")
+
+# ---------------------------------------------------------------------------
+# test_boundary_send_timeout_measures_progress
+# ---------------------------------------------------------------------------
+
+const
+  sendTimeoutMs = 2000
+  grantBytes = 4096      ## the peer's stream window, and each grant of it
+  grantEveryMs = 500     ## the slow peer's pace: well within send_timeout
+  timeoutLogLine = "did not read its channel within send_timeout"
+
+proc sendTimeoutNode(module: string): Node =
+  ## One worker (every app request reaches the channel), send_timeout 2s.
+  startNode(module, extra = "    send_timeout " & $sendTimeoutMs & "ms;\n",
+            workerCount = 1)
+
+proc appSend(n: Node; tag: string; pad = 0): JsonNode =
+  waitFor appCall(n.nginx.port, "/b/send?tag=" & tag & "&pad=" & $pad)
+
+proc openLive(n: Node; f: Fleet): Chan =
+  ## The worker's one channel, once its pool counts it live (it has the
+  ## peer's handshake): until then the app's sends find no channel.
+  result = waitFor f.openOne()
+  let deadline = getMonoTime() + initDuration(seconds = 20)
+  while getMonoTime() < deadline:
+    if (waitFor appCall(n.nginx.port, "/b/status"))["live"].getInt == 1:
+      return
+    discard waitFor result.conn.waitChangeFor(50)
+  raise newException(PeerError, "the channel never became live")
+
+proc receivedTag(f: Fleet; tag: string): bool =
+  f.received.anyIt(it{"tag"}.getStr == tag)
+
+proc slowPeer(module: string): seq[string] =
+  ## A frame twelve windows long, read one window every 500 ms: the peer
+  ## stays behind for about 6 s, three times send_timeout, but takes some
+  ## of the output well within every send_timeout.  What it should see:
+  ## the whole frame, then a later frame, on a channel that stayed open.
+  let n = sendTimeoutNode(module)
+  defer: n.stop()
+  let f = newFleet(n)
+  f.streamWindow = grantBytes
+  let ch = openLive(n, f)
+  let sent = appSend(n, "big", pad = 12 * grantBytes)
+  if not sent["ok"].getBool:
+    return @["the app could not send: " & $sent]
+  let start = getMonoTime()
+  var grants = 0
+  while not f.receivedTag("big") and not ch.conn.ended and grants < 100:
+    waitFor sleepAsync(grantEveryMs)
+    waitFor ch.conn.grantStreamWindow(grantBytes)
+    inc grants
+  let behindMs = (getMonoTime() - start).inMilliseconds
+  echo "    slow peer: ", grants, " grants over ", behindMs, " ms, ",
+    (if ch.conn.ended: "channel lost (" & ch.conn.endReason & ")"
+     else: "channel open")
+  if ch.conn.ended:
+    result.add "a peer that kept reading lost its channel after " &
+      $behindMs & " ms: " & ch.conn.endReason
+    return
+  if not f.receivedTag("big"):
+    result.add "the large frame did not arrive after " & $grants & " grants"
+    return
+  # Vacuity guard: the peer really was behind for longer than send_timeout.
+  if behindMs < 2 * sendTimeoutMs:
+    result.add "the peer was behind for only " & $behindMs & " ms"
+  # The channel still carries frames.
+  waitFor ch.conn.grantStreamWindow(1 shl 20)
+  let after = appSend(n, "after")
+  if not after["ok"].getBool:
+    result.add "a frame after the slow read could not be sent: " & $after
+  let deadline = getMonoTime() + initDuration(seconds = 10)
+  while not f.receivedTag("after") and not ch.conn.ended and
+      getMonoTime() < deadline:
+    discard waitFor ch.conn.waitChangeFor(500)
+  if not f.receivedTag("after"):
+    result.add "the frame after the slow read did not arrive"
+  if n.nginx.errorLogText.contains(timeoutLogLine):
+    result.add "the error log reports a send_timeout"
+  waitFor f.closeAll()
+
+proc stuckPeer(module: string): seq[string] =
+  ## A peer that takes its first window and then nothing, while the app
+  ## sends it a frame every 500 ms: its channel closes at send_timeout,
+  ## measured from the last progress, not from the last frame sent.
+  let n = sendTimeoutNode(module)
+  defer: n.stop()
+  let f = newFleet(n)
+  f.streamWindow = grantBytes
+  let ch = openLive(n, f)
+  let sent = appSend(n, "big", pad = 4 * grantBytes)
+  if not sent["ok"].getBool:
+    return @["the app could not send: " & $sent]
+  let start = getMonoTime()
+  let giveUp = 4 * sendTimeoutMs
+  var k = 0
+  while not ch.conn.ended and (getMonoTime() - start).inMilliseconds < giveUp:
+    discard appSend(n, "more-" & $k)
+    inc k
+    discard waitFor ch.conn.waitChangeFor(grantEveryMs)
+  let lostMs = (getMonoTime() - start).inMilliseconds
+  echo "    stuck peer: ", k, " frames sent to it; ",
+    (if ch.conn.ended: "channel lost after " & $lostMs & " ms (" &
+       ch.conn.endReason & ")"
+     else: "channel still open after " & $lostMs & " ms")
+  if not ch.conn.ended:
+    result.add "a peer that stopped reading kept its channel for " &
+      $lostMs & " ms, send_timeout being " & $sendTimeoutMs & " ms"
+    return
+  # nginx's timers may fire up to its lazy delay (300 ms) early.
+  if lostMs < sendTimeoutMs - 400:
+    result.add "the channel closed after " & $lostMs & " ms, before " &
+      "send_timeout"
+  if not n.nginx.errorLogText.contains(timeoutLogLine):
+    result.add "the error log does not say the peer did not read"
+
+suite "test_boundary_send_timeout_measures_progress":
+  test "a slow peer that keeps reading keeps its channel":
+    let r = slowPeer(testModule())
+    if r.len > 0:
+      echo "    ", r.join("\n    ")
+    check r.len == 0
+
+  test "a peer that stops reading loses its channel at send_timeout":
+    let r = stuckPeer(testModule())
+    if r.len > 0:
+      echo "    ", r.join("\n    ")
+    check r.len == 0
+
+  test "mutant: send_timeout armed once, never re-armed":
+    let module = mutant("send-timeout-once", "src/ngx_http_isonim_module.c",
+      "        if (progress || !wev->timer_set) {",
+      "        if (!wev->timer_set) {   /* MUTANT: never re-armed */")
+    let r = slowPeer(module)
+    echo "    mutant: ", r.len, " failures, e.g. ",
+      (if r.len > 0: r[0] else: "")
+    check r.anyIt("a peer that kept reading lost its channel" in it)
+
+  test "mutant: send_timeout re-armed by the app's frames too":
+    let module = mutant("send-timeout-on-send", "src/ngx_http_isonim_module.c",
+      "    return ngx_http_isonim_boundary_after_output(ch, rc, 0);\n}",
+      "    return ngx_http_isonim_boundary_after_output(ch, rc, 1); " &
+        "/* MUTANT */\n}")
+    let r = stuckPeer(module)
+    echo "    mutant: ", r.len, " failures, e.g. ",
+      (if r.len > 0: r[0] else: "")
+    check r.anyIt("a peer that stopped reading kept its channel" in it)
 
 suite "isonim_boundary is validated by nginx -t":
   test "ssl_verify_client on and a peer class are required":
