@@ -357,6 +357,32 @@ proc url*(n: Nginx; path: string): string =
 proc errorLogText*(n: Nginx): string =
   if fileExists(n.errorLog): readFile(n.errorLog) else: ""
 
+proc isRrAioLine(line: string): bool =
+  ## `<date> <time> [emerg] <pid>#<tid>: io_setup() failed (38: Function not
+  ## implemented)` and nothing else.
+  let parts = line.split(' ', maxsplit = 4)
+  parts.len == 5 and parts[0].allCharsInSet({'0'..'9', '/'}) and
+    parts[1].allCharsInSet({'0'..'9', ':'}) and parts[2] == "[emerg]" and
+    parts[3].allCharsInSet({'0'..'9', '#', ':'}) and
+    parts[4] == "io_setup() failed (38: Function not implemented)"
+
+proc withoutRrAioLine*(log: string; workers: int): string =
+  ## `log` without the line rr causes: rr answers io_setup with ENOSYS, and
+  ## nginx logs that once per worker and goes on without file AIO.  Only in a
+  ## process rr records (it sets RUNNING_UNDER_RR=1) is that line taken out,
+  ## and at most `workers` times, the configuration's `worker_processes`: one
+  ## more (a worker started again) stays in, and so does the line anywhere
+  ## else, a failure like every other `[emerg]`.  test_e2e.sh has the same
+  ## rule.
+  if getEnv("RUNNING_UNDER_RR") != "1":
+    return log
+  var left = workers
+  for line in log.splitLines(keepEol = true):
+    if left > 0 and line.strip(leading = false, chars = {'\r', '\n'}).isRrAioLine:
+      dec left
+    else:
+      result.add line
+
 var curlCount = 0
 
 proc curl*(args: openArray[string]): CurlResult =

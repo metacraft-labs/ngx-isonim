@@ -344,10 +344,23 @@ if assert_status "GET /health" "200" "${STATUS}"; then
   pass "GET /health"
 fi
 
-if ! grep -qE "exited on signal|\[alert\]|\[emerg\]|\[crit\]" "${TEST_DIR}/error.log"; then
+SEVERE=$(grep -E "exited on signal|\[alert\]|\[emerg\]|\[crit\]" "${TEST_DIR}/error.log" || true)
+# rr answers io_setup with ENOSYS, and nginx logs that once per worker and goes
+# on without file AIO.  Only in a process rr records (it sets RUNNING_UNDER_RR),
+# exactly that line is accepted, at most worker_processes times (nginx.conf);
+# one more (a worker started again) is a failure, and so is the line anywhere
+# else.
+# (tests/e2e/harness.nim, withoutRrAioLine, is the same rule.)
+if [ "${RUNNING_UNDER_RR:-}" = 1 ]; then
+  WORKERS=$(sed -nE 's/^[[:space:]]*worker_processes[[:space:]]+([0-9]+);.*/\1/p' "${TEST_DIR}/nginx.conf")
+  SEVERE=$(awk -v left="${WORKERS:-0}" '
+    left > 0 && /^[0-9\/]+ [0-9:]+ \[emerg\] [0-9]+#[0-9]+: io_setup\(\) failed \(38: Function not implemented\)$/ { left--; next }
+    { print }' <<<"${SEVERE}")
+fi
+if [ -z "${SEVERE}" ]; then
   pass "no worker crashed"
 else
-  fail "worker health" "$(grep -E "exited on signal|\[alert\]|\[emerg\]|\[crit\]" "${TEST_DIR}/error.log" | head -3)"
+  fail "worker health" "$(head -3 <<<"${SEVERE}")"
 fi
 
 echo ""

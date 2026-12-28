@@ -272,7 +272,7 @@ suite "test_renderer_receives_request_and_shapes_response":
 
   test "no worker crashed and nothing was logged above error":
     n.stop()
-    let log = n.errorLogText
+    let log = withoutRrAioLine(n.errorLogText, n.workerProcesses)
     check "[alert]" notin log
     check "[crit]" notin log
     check "[emerg]" notin log
