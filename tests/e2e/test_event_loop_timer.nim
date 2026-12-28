@@ -3,7 +3,7 @@
 ## The timer that runs Nim's event loop inside the worker (src/async_loop.nim's
 ## `pump` and `ngx_http_isonim_async_arm` in src/ngx_http_isonim_module.c)
 ## against real nginx with the real module (tests/e2e/harness.nim), driving
-## the server functions of tests/e2e/apps/timer_app.nim with curl.  One
+## the server functions of tests/e2e/apps/timer_app.nim over HTTP.  One
 ## worker process, so every request below is served by the same worker and
 ## the same event loop.
 ##
@@ -20,7 +20,10 @@
 ##
 ## Each test keeps a later timer pending with `hold` (one request), waits
 ## until the hold is waiting, then sends the timed request, whose handler
-## starts its wait `afterHoldMs` (δ) after the hold armed its timer.
+## starts its wait `afterHoldMs` (δ) after the hold armed its timer.  Both
+## the question and the timed request go over one connection kept open, so δ
+## holds no start of a program (a curl for each made δ 170 to 220 ms under a
+## recorder).
 ## Nothing else reaches the worker until the timed request has answered, so
 ## no other event runs the loop sooner.  Times are measured in the worker.
 ##
@@ -46,8 +49,10 @@
 ##
 ## A run in which the timed wait started `maxLeadMs` or more after the hold
 ## (a host too loaded to send the request promptly: the kept expiry would
-## then fire too close to the bound to tell) is not counted; it is repeated,
-## three runs at most.
+## then fire too close to the bound to tell) is not counted; it is repeated
+## until one counts, for `arrangeLimit` at most.  That limit guards against a
+## host on which none ever does: the test then fails with "setup never fast
+## enough".  The bounds on the times are not eased by it.
 ##
 ## Falsifying mutation (`buildMutant`): the timer re-armed with
 ## `ngx_add_timer` alone, as the module did before, fails both: the deadline
@@ -57,7 +62,8 @@
 ##
 ## Run: nim c -r tests/e2e/test_event_loop_timer.nim  (in the dev shell)
 
-import std/[unittest, strutils, json, osproc, streams, times, monotimes]
+import std/[unittest, strutils, json, osproc, streams, times, monotimes,
+            httpclient]
 import harness
 
 const locations = """
@@ -69,6 +75,9 @@ const anonToken = "e2e-anon-token"
 const maxLeadMs = 80
   ## A run counts when the timed wait started less than this long after the
   ## hold armed its timer (see the module documentation).
+
+const arrangeLimit = initDuration(seconds = 60)
+  ## How long runs are repeated until one counts.
 
 type Run = object
   ms: int           ## the timed wait, measured in the worker
@@ -96,24 +105,36 @@ proc answer(fn, raw: string): JsonNode =
     fn & " answered " & resp.statusLine & ": " & resp.body
   parseJson(resp.body)
 
-proc call(n: Nginx; fn, body: string): JsonNode =
-  let r = curl(n.rpcArgs(fn, body))
-  doAssert r.exitCode == 0, fn & ": curl failed: " & r.stderr
-  answer(fn, r.output)
+proc call(client: HttpClient; n: Nginx; fn, body: string): JsonNode =
+  ## The same call over `client`'s open connection.
+  let origin = "http://127.0.0.1:" & $n.port
+  let r = client.request(n.url("/api/timer_app/" & fn), HttpPost, body,
+    newHttpHeaders({"Content-Type": "application/json", "Origin": origin,
+      "Sec-Fetch-Site": "same-origin", "X-CSRF-Token": anonToken,
+      "Cookie": "__Host-Anon-CSRF=" & anonToken}))
+  let answered = r.body
+  doAssert r.status == "200 OK", fn & " answered " & r.status & ": " & answered
+  parseJson(answered)
 
 proc underHold(n: Nginx; holdMs: int; fn, body: string): Run =
   ## Starts `hold(holdMs)` (a curl in the background), waits (bounded)
   ## until it is waiting, calls `fn` with `body`, and collects both answers.
   ## A run whose timed wait started `maxLeadMs` or more after the hold's
-  ## timer does not count and is repeated, three runs at most; the last run
-  ## is returned either way, for the caller to check.
-  for run in 1 .. 3:
+  ## timer does not count and is repeated; if none counted within
+  ## `arrangeLimit`, that is a failure, raised here.
+  let client = newHttpClient(timeout = 30_000)
+  defer: client.close()
+  let arrangeEnd = getMonoTime() + arrangeLimit
+  var run = 0
+  while true:
+    inc run
     let hold = startProcess("curl",
       args = n.rpcArgs("hold", "{\"ms\": " & $holdMs & "}"), options = {poUsePath})
-    let deadline = getMonoTime() + initDuration(seconds = 3)
-    while n.call("holdsNow", "{}").getInt != 1:
+    # A bound against a hang: curl has to start first.
+    let deadline = getMonoTime() + initDuration(seconds = 30)
+    while client.call(n, "holdsNow", "{}").getInt != 1:
       doAssert getMonoTime() < deadline, "the hold never started waiting"
-    let t = n.call(fn, body)
+    let t = client.call(n, fn, body)
     let held = hold.outputStream.readAll()
     let code = hold.waitForExit()
     hold.close()
@@ -123,6 +144,10 @@ proc underHold(n: Nginx; holdMs: int; fn, body: string): Run =
                  heldMs: answer("hold", held).getInt, runs: run)
     if result.afterHoldMs < maxLeadMs:
       return
+    if getMonoTime() >= arrangeEnd:
+      raise newException(CatchableError, "setup never fast enough: in " &
+        $run & " runs over " & $arrangeLimit.inSeconds & " s the timed wait " &
+        "never started within " & $maxLeadMs & " ms of the hold; last " & $result)
 
 suite "the event loop's timer against real nginx":
   let module = testModule()
