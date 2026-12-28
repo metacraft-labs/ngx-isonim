@@ -28,6 +28,10 @@
 ##   (`Retry-After: 1`, how an application answers `bcNoChannel`) while a
 ##   new worker had none succeeds on its retry, and a call through every new
 ##   worker then succeeds.
+##   Under rr that one second alone is not checked (`underRr`): rr runs one
+##   thread of all the processes at a time, so the time measured is mostly
+##   rr's.  The test then prints a line that starts with
+##   `CHECKS_SKIPPED_UNDER_RR`.
 ## * Negative control: without the renewal signal (the certificate files
 ##   replaced, nginx not signalled: what a node does that reads its
 ##   certificate only when nginx starts), the run fails explicitly when the
@@ -69,6 +73,9 @@ include boundary_support
 const
   firstLifetime = 30          ## seconds the first certificate lives
   closeSlack = 2.0            ## seconds after a notAfter a close may take
+
+let underRr = getEnv("RUNNING_UNDER_RR") == "1"
+  ## Whether rr records this process (rr sets the variable in it).
 
 type
   RenewalMode = enum
@@ -194,7 +201,7 @@ proc renewalRun(module: string; mode: RenewalMode): RenewalRun =
         result.failures.add "a new worker never held min_channels live channels: " & $st
         break
     result.recoverSeconds = epochTime() - signalledAt
-    if result.recoverSeconds >= 1.0:
+    if result.recoverSeconds >= 1.0 and not underRr:
       result.failures.add "every new worker held min_channels channels only " &
         formatFloat(result.recoverSeconds, ffDecimal, 2) & " s after the renewal signal"
     for ch in f.chans[before .. ^1]:
@@ -307,7 +314,13 @@ suite "test_boundary_listener_reloads_renewed_certificate":
     check r.firstOnOld
     check r.renewedSerials.len > 0 and r.renewedSerials.allIt(it == r.newSerial)
     check r.doneOk
-    check r.recoverSeconds > 0 and r.recoverSeconds < 1.0
+    check r.recoverSeconds > 0
+    if underRr:
+      echo "CHECKS_SKIPPED_UNDER_RR 1: new workers hold min_channels channels " &
+        "within 1.0 s of the renewal signal (took ",
+        formatFloat(r.recoverSeconds, ffDecimal, 3), " s)"
+    else:
+      check r.recoverSeconds < 1.0
     check r.afterReloadOk
     check r.lostFailedLogged
     check r.oldOpenPastExpiry == 0
