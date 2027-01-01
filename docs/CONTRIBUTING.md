@@ -171,6 +171,22 @@ and real nginx C bindings. When writing new tests, always compile with
 `-d:isNginxTest` so that nginx types are mocked. Production builds omit
 this flag and link against real nginx headers.
 
+### Sharing a host: RunQuota leases
+
+Where RunQuota (the `runquota` command) is installed, each heavy command of
+the `Justfile` first takes a lease from the host's budget, so several
+checkouts or sessions share one budget. Where it is not installed the recipes
+run the same commands without it, and you can build and test as usual.
+`RQ= just build` turns the leases off for one run.
+
+```bash
+just test-runquota-bridge    # needs runquota and runquotad on PATH
+```
+
+checks that every heavy command takes a lease, and that the check fails when
+a prefix is removed. `tests/runquota-bridge.conf` lists the commands that take
+none, with the reasons.
+
 ## Running nginx
 
 ### Start servers

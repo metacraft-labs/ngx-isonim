@@ -145,8 +145,12 @@ trap 'rm -rf "${WORK}"' EXIT
 #    --mm:orc: deterministic deallocation for long-lived workers.
 #    The asyncBackend/isServer/useFaststreams defines repeat nim.cfg so a
 #    copy of src/ without it (tests/e2e/harness.nim mutants) builds the same.
+#    --parallelBuild: the width a RunQuota lease granted (`just build`,
+#    `build-debug` and `build-e2e` run this script under `{{rq}}`); 0, every
+#    core (Nim's default), where none was.
 nim c \
   --mm:orc \
+  --parallelBuild:"${RUNQUOTA_RUN_WIDTH:-0}" \
   --noMain \
   --app:lib \
   "${NIM_MODE_FLAGS[@]}" \

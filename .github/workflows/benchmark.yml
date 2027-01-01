@@ -36,7 +36,9 @@ jobs:
           substituters: ${{ vars.ATTIC_SUBSTITUTER }}
 
       - name: Build nginx module
-        run: nix build .#module
+        # `just nix-build-module` is the same build under a RunQuota lease
+        # (the Justfile's `{{rq}}`) where the runner has RunQuota.
+        run: nix develop -c just nix-build-module
 
       - name: Collect module size metrics
         run: nix develop --command ./scripts/collect-metrics.sh --module > benchmark-results.json

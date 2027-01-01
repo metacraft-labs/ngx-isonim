@@ -1,30 +1,42 @@
+# `{{rq}}` / `{{rqj}}` (runquota.just) in front of a heavy command make it take
+# a lease from the host's RunQuota budget first, so several checkouts, agent
+# sessions or CI jobs on one host share one budget. Where RunQuota is not
+# installed both are empty and the recipes run the commands as before.
+# `just test-runquota-bridge` checks that every heavy command takes one, but for
+# the exceptions that tests/runquota-bridge.conf gives a reason for.
+import 'runquota.just'
+
 # ngx-isonim build and test targets
 
 # --- Build ---
 
 # Compile the nginx module .so (release) into build/
 build:
-    scripts/build-module.sh release build/ngx_http_isonim_module.so
+    {{rq}} bash scripts/build-module.sh release build/ngx_http_isonim_module.so
 
 # Compile the nginx module .so in debug mode (Nim checks, stack traces, -O0 -g)
 build-debug:
-    scripts/build-module.sh debug build/debug/ngx_http_isonim_module.so
+    {{rq}} bash scripts/build-module.sh debug build/debug/ngx_http_isonim_module.so
 
 # Compile the module with the apps the end-to-end tests drive
 build-e2e:
-    scripts/build-module.sh release build/e2e/release/ngx_http_isonim_module.so -d:ngxIsonimTestApps
+    {{rq}} bash scripts/build-module.sh release build/e2e/release/ngx_http_isonim_module.so -d:ngxIsonimTestApps
 
 # Build via Nix (produces result/lib/ngx_http_isonim_module.so)
 build-nix:
-    nix build .#module --override-input nim-faststreams path:../nim-faststreams --override-input isonim path:../isonim --override-input nim-everywhere path:../nim-everywhere
+    {{rq}} nix build .#module --override-input nim-faststreams path:../nim-faststreams --override-input isonim path:../isonim --override-input nim-everywhere path:../nim-everywhere
+
+# Build the module from the locked inputs, as CI's benchmark job does
+nix-build-module:
+    {{rq}} nix build .#module
 
 # Build nginx-with-isonim wrapper
 build-nginx:
-    nix build .#nginx-with-isonim --override-input nim-faststreams path:../nim-faststreams --override-input isonim path:../isonim --override-input nim-everywhere path:../nim-everywhere -o result-nginx
+    {{rq}} nix build .#nginx-with-isonim --override-input nim-faststreams path:../nim-faststreams --override-input isonim path:../isonim --override-input nim-everywhere path:../nim-everywhere -o result-nginx
 
 # Build baseline module
 build-baseline:
-    nix build .#nginx-baseline -o result-baseline
+    {{rq}} nix build .#nginx-baseline -o result-baseline
 
 # --- Tests ---
 
@@ -34,17 +46,17 @@ isonim_path := "--path:../isonim/src"
 
 # Run unit tests (mock mode, no real nginx needed)
 test:
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_adapter.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_handler.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_config.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_streaming_handler.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_request.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_response.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_nginx_headers.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_rpc.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_shm_table.nim
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_boundary.nim
-    nim c -r tests/test_nimcache_is_worktree_local.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_adapter.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_handler.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_config.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_streaming_handler.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_request.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_response.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_nginx_headers.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_rpc.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_shm_table.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_boundary.nim
+    {{rq}} nim c -r tests/test_nimcache_is_worktree_local.nim
     # The module is built from the declared Nim path roots or not at all.
     bash tests/test_build_module_refuses_absent_paths.sh
     # The public-hygiene check refuses each shape it names, and only those.
@@ -52,15 +64,15 @@ test:
     # The IsoNim code uses no retired resource, suspense or transition API and
     # keeps no hand-written async state (generation counters, pending flags,
     # phase enums) that the framework's async primitive replaces.
-    nim c -r --hints:off -o:build/tests/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
+    {{rq}} nim c -r --hints:off -o:build/tests/test_no_legacy_isonim_apis tests/test_no_legacy_isonim_apis.nim
 
 # Run E2E integration tests (mock mode)
 test-e2e-integration:
-    nim c -r -d:isNginxTest {{isonim_path}} tests/test_e2e_integration.nim
+    {{rq}} nim c -r -d:isNginxTest {{isonim_path}} tests/test_e2e_integration.nim
 
 # Run IsoNim SSR tests (requires ../isonim)
 test-isonim:
-    nim c -r -d:isServer -d:asyncBackend=none --path:../isonim/src --path:../nim-everywhere/src --path:../nim-faststreams --path:../nim-stew tests/test_isonim_e2e.nim
+    {{rq}} nim c -r -d:isServer -d:asyncBackend=none --path:../isonim/src --path:../nim-everywhere/src --path:../nim-faststreams --path:../nim-stew tests/test_isonim_e2e.nim
 
 # Run the end-to-end tests: real nginx with the real module, driven by curl.
 # One release build with the e2e apps serves all but the debug-build test,
@@ -69,16 +81,16 @@ test-e2e: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    bash tests/e2e/test_e2e.sh
+    {{rq}} bash tests/e2e/test_e2e.sh
     for t in test_request_context test_csp_nonce test_max_buffer_size test_rpc test_event_loop_timer test_async_streaming test_long_stream test_shm_zone test_worker_start test_single_process test_reload_inflight test_stream_loading_browser; do
-      nim c -r --hints:off -o:build/e2e/$t tests/e2e/$t.nim
+      {{rq}} nim c -r --hints:off -o:build/e2e/$t tests/e2e/$t.nim
     done
-    nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
-    nim c -r --hints:off -o:build/e2e/t_boundary_reload tests/integration/t_boundary_reload.nim
-    bash tests/e2e/test_streaming_debug.sh
-    bash tests/e2e/test_rpc_asan.sh
-    bash tests/e2e/test_shm_asan.sh
-    bash tests/e2e/test_boundary_asan.sh
+    {{rq}} nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/t_boundary_reload tests/integration/t_boundary_reload.nim
+    {{rq}} bash tests/e2e/test_streaming_debug.sh
+    {{rq}} bash tests/e2e/test_rpc_asan.sh
+    {{rq}} bash tests/e2e/test_shm_asan.sh
+    {{rq}} bash tests/e2e/test_boundary_asan.sh
     just test-bench-responses
 
 # The response-size benchmark against a real nginx with the release module,
@@ -90,9 +102,9 @@ test-bench-responses: build
 # against modules built with AddressSanitizer (and UBSan for the zones and
 # the channels; part of test-e2e)
 test-e2e-asan:
-    bash tests/e2e/test_rpc_asan.sh
-    bash tests/e2e/test_shm_asan.sh
-    bash tests/e2e/test_boundary_asan.sh
+    {{rq}} bash tests/e2e/test_rpc_asan.sh
+    {{rq}} bash tests/e2e/test_shm_asan.sh
+    {{rq}} bash tests/e2e/test_boundary_asan.sh
 
 # The streaming async app end-to-end tests alone (with their mutants;
 # part of test-e2e)
@@ -100,7 +112,7 @@ test-e2e-streaming: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    nim c -r --hints:off -o:build/e2e/test_async_streaming tests/e2e/test_async_streaming.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/test_async_streaming tests/e2e/test_async_streaming.nim
 
 # A loading boundary streamed after the shell and hydrated in Chromium
 # (Playwright's library), with its negative controls and its mutant; part of
@@ -110,7 +122,7 @@ test-e2e-stream-loading: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    nim c -r --hints:off -o:build/e2e/test_stream_loading_browser tests/e2e/test_stream_loading_browser.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/test_stream_loading_browser tests/e2e/test_stream_loading_browser.nim
 
 # The long-lived streamed responses alone (bounded memory, the per-buffer
 # limit, unsentBytes; with their mutants; part of test-e2e)
@@ -118,14 +130,14 @@ test-e2e-long-stream: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    nim c -r --hints:off -o:build/e2e/test_long_stream tests/e2e/test_long_stream.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/test_long_stream tests/e2e/test_long_stream.nim
 
 # The shared-memory zone end-to-end tests alone (with their mutants)
 test-e2e-shm: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    nim c -r --hints:off -o:build/e2e/test_shm_zone tests/e2e/test_shm_zone.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/test_shm_zone tests/e2e/test_shm_zone.nim
 
 # The Interior-opened Boundary channel tests alone (with their mutants;
 # part of test-e2e).  Their negative control needs an nginx without HTTP/2:
@@ -135,7 +147,7 @@ test-boundary: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
 
 # The workload-certificate renewal of the Boundary listener alone (with its
 # mutants; part of test-e2e): a renewed certificate reaches new
@@ -145,7 +157,7 @@ test-boundary-reload: build-e2e
     #!/usr/bin/env bash
     set -euo pipefail
     export NGX_ISONIM_E2E_MODULE="$PWD/build/e2e/release/ngx_http_isonim_module.so"
-    nim c -r --hints:off -o:build/e2e/t_boundary_reload tests/integration/t_boundary_reload.nim
+    {{rq}} nim c -r --hints:off -o:build/e2e/t_boundary_reload tests/integration/t_boundary_reload.nim
 
 # CI: `just test-e2e`, its full output also in test-logs/test-e2e.log
 # (.github/workflows/e2e.yml uploads that directory).
@@ -190,7 +202,7 @@ stop:
 # Profile SSR pipeline phases (no nginx, pure Nim measurement)
 profile-ssr:
     @mkdir -p benchmarks/results
-    nim c -d:release -d:danger --opt:speed -d:isServer -d:asyncBackend=none \
+    {{rq}} nim c -d:release -d:danger --opt:speed -d:isServer -d:asyncBackend=none \
       --path:../isonim/src --path:../nim-everywhere/src --path:../nim-faststreams --path:../nim-stew \
       -o:benchmarks/ssr_profile \
       benchmarks/ssr_profile.nim
@@ -250,3 +262,10 @@ test-dev-shell:
 # No private references in the published tree (scripts/check-public-hygiene.sh)
 check-public-hygiene *ARGS:
     scripts/check-public-hygiene.sh {{ARGS}}
+
+# Every heavy command above takes a RunQuota lease (the exceptions are in
+# tests/runquota-bridge.conf), and the check fails when a prefix is removed
+# (tests/test_runquota_bridge.sh; needs `runquota` and `runquotad` on PATH).
+test-runquota-bridge:
+    bash tests/test_runquota_bridge.sh --require
+    bash tests/test_runquota_bridge.sh --require --mutate-drop-bridge
