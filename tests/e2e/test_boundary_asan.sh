@@ -13,7 +13,7 @@
 # written) and read from the request body, channels closed by the peer, by
 # a worker's death, by a certificate's expiry, by an oversized frame and by
 # a reload, and the calls those closes fail.  Then the renewal tests of
-# tests/integration/t_boundary_reload.nim (without their mutant): a renewed
+# tests/integration/t_boundary_reload.nim (without their mutants): a renewed
 # certificate loaded by a reload, the node's own certificate expiring under
 # channels kept on old workers, a refused renewal, and the channel request
 # the module refuses on its own expired certificate.

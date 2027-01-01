@@ -23,14 +23,27 @@
 ##   the old certificate's notAfter (`bcLost`), long before its own
 ##   deadline: no channel is open on the old certificate past its notAfter.
 ##   After it, a call from every worker is answered over the renewed
-##   certificate.  Every new worker holds `min_channels` live channels
-##   (its own status, read through the app) within a second of the signal, so a write refused `503`
-##   (`Retry-After: 1`, how an application answers `bcNoChannel`) while a
-##   new worker had none succeeds on its retry, and a call through every new
-##   worker then succeeds.
-##   Under rr that one second alone is not checked (`underRr`): rr runs one
-##   thread of all the processes at a time, so the time measured is mostly
-##   rr's.  The test then prints a line that starts with
+##   certificate.  The window the renewal opens is checked as a client meets
+##   it.  A full reload on every renewal is acceptable because the peer
+##   re-covers every new worker within the `Retry-After: 1` that a write
+##   refused for want of a channel carries.  So a write through a new worker
+##   before the peer has re-covered it is refused `503` with `Retry-After`
+##   (the app's `write`, how an application answers `bcNoChannel`), and a
+##   write through every new worker after that many seconds succeeds.  The
+##   first write is sent before the peer starts re-covering (and again when
+##   an old worker that has not yet stopped accepting took it), so a new
+##   worker refuses it, and the test checks that it did (vacuity guard).
+##   This check still reads
+##   the clock, because the requirement does: it is stated in the seconds of
+##   `Retry-After`.  On a host busy enough, the retry is refused, and that
+##   is the requirement failing, not the test.  The time from the signal
+##   until every new worker holds `min_channels` live channels (its own
+##   status, read through the app) is measured and printed, not checked, so
+##   that a slow drift stays visible.  A call through every new worker then
+##   succeeds.
+##   Under rr the retry's outcome alone is not checked (`underRr`): rr runs
+##   one thread of all the processes at a time, so the time that passes is
+##   mostly rr's.  The test then prints a line that starts with
 ##   `CHECKS_SKIPPED_UNDER_RR`.
 ## * Negative control: without the renewal signal (the certificate files
 ##   replaced, nginx not signalled: what a node does that reads its
@@ -42,6 +55,8 @@
 ##   refused by nginx's reload (the old workers keep serving the old
 ##   certificate), and at the old certificate's notAfter every channel on it
 ##   is closed and no new channel opens.
+## * Mutant: the peer's re-cover delayed by 2 s (`coverDelayMs`; the peer is
+##   the side that re-covers): the retry after `Retry-After` is refused.
 ## * Mutant: the module not enforcing its own certificate's notAfter
 ##   (`ngx_http_isonim_boundary_ends` returning the peer's alone) keeps the
 ##   channel of the unanswered call open on the old certificate until the
@@ -58,7 +73,9 @@
 ##
 ## Synchronization, never sleeps: every wait is for a condition (a frame, a
 ## stream's end, a worker set, a log line, a moment on the clock that a
-## certificate expires at), polled on the event loop with a deadline.
+## certificate expires at), polled on the event loop with a deadline.  Two
+## waits are for a moment on the clock by design: the client's retry at the
+## second its `Retry-After` names, and the mutant's 2 s delay of the peer.
 ##
 ## Run: nim c -r tests/integration/t_boundary_reload.nim  (in the dev
 ## shell; `just test-boundary-reload`, part of `just test-e2e`).
@@ -97,6 +114,10 @@ type
     nonVerifyingSaw: string         ## the serial it was presented ("old", "new")
     recoverSeconds: float           ## from the renewal signal until every new
                                     ##   worker holds min_channels live channels
+    refused: bool                   ## the first write after the reload was refused
+    retryAfter: int                 ## the seconds its `Retry-After` named
+    retryOk: bool                   ## the write through every new worker then succeeded
+    retryAnswers: string            ## what the retry got, by worker
     afterReloadOk: bool             ## a call through every new worker then succeeded
 
 proc derOf(pem: string): string =
@@ -121,7 +142,69 @@ proc waitUntil(f: Fleet; t: float) =
     discard waitFor f.chans[0].conn.waitChangeFor(
       max(1, min(200, int((t - epochTime()) * 1000))))
 
-proc renewalRun(module: string; mode: RenewalMode): RenewalRun =
+type WriteAnswer = object
+  status: int
+  retryAfter: int                   ## its `Retry-After`, 0 when none
+  json: JsonNode
+
+proc appWrite(port: int; tag: string): Future[WriteAnswer] {.async.} =
+  ## The app's `write`, on a fresh connection, whatever its status.
+  let c = newAsyncHttpClient()
+  try:
+    let r = await c.request("http://127.0.0.1:" & $port & "/b/write?tag=" & tag,
+      HttpPost, "")
+    result.status = r.code.int
+    result.json = parseJson(await r.body)
+    if r.headers.hasKey("Retry-After"):
+      result.retryAfter = parseInt(r.headers["Retry-After"])
+  finally:
+    c.close()
+
+proc writeEveryWorker(n: Node; prefix: string;
+                      old: seq[int]): Future[Table[int, WriteAnswer]] {.async.} =
+  ## The first `write` answer of every worker not in `old`, by pid, in waves of eight
+  ## concurrent requests (fresh connections, which reuseport spreads).
+  var wave = 0
+  while result.len < workers:
+    inc wave
+    if wave > 300:
+      raise newException(IOError, "only workers " & $toSeq(result.keys) &
+        " answered")
+    var futs: seq[Future[WriteAnswer]]
+    for k in 0 ..< workers:
+      futs.add appWrite(n.nginx.port, prefix & "-" & $wave & "-" & $k)
+    for f in futs:
+      let a = await f
+      let pid = a.json["pid"].getInt
+      if pid notin old and pid notin result:
+        result[pid] = a
+
+proc coverAfter(f: Fleet; delayMs: int) {.async.} =
+  ## The peer's re-cover, `delayMs` late (0 in every case but the mutant's).
+  if delayMs > 0:
+    await sleepAsync(delayMs)
+  await f.cover()
+
+proc watchRecovery(n: Node; f: Fleet; old: seq[int]; covering: Future[void];
+                   signalledAt: float): Future[(float, string)] {.async.} =
+  ## Seconds from the signal until every new worker holds `min_channels`
+  ## LIVE channels (the worker has read the peer's handshake, which follows
+  ## the node's handshake the peer counts in `cover` by a scheduling delay),
+  ## and a failure when that never happens.  (Not waitLive: the channels
+  ## held on old workers share slot numbers with the new workers'.  The app
+  ## port reaches the new workers only.)
+  await covering
+  let liveDeadline = getMonoTime() + initDuration(seconds = 10)
+  while true:
+    let st = await statusAll(n)
+    if toSeq(st.values).allIt(it["pid"].getInt notin old and
+                              it["live"].getInt >= f.minChannels):
+      return (epochTime() - signalledAt, "")
+    if getMonoTime() > liveDeadline:
+      return (epochTime() - signalledAt,
+              "a new worker never held min_channels live channels: " & $st)
+
+proc renewalRun(module: string; mode: RenewalMode; coverDelayMs = 0): RenewalRun =
   let d = pki.dir / ("renewal-" & $mode & "-" & $getCurrentProcessId())
   removeDir(d)
   createDir(d)
@@ -181,29 +264,44 @@ proc renewalRun(module: string; mode: RenewalMode): RenewalRun =
     # New connections reach the new workers only; they see the renewal.
     f.reported.clear()
     let before = f.chans.len
-    waitFor f.cover()
-    # The window a renewal opens: until every new worker holds min_channels
-    # LIVE channels (the worker has read the peer's handshake, which follows
-    # the node's handshake the peer counts in `cover` by a scheduling
-    # delay), a write reaching one without a channel is refused
-    # `bcNoChannel` at once, which an application answers `503` with
-    # `Retry-After: 1`; live within that second,
-    # the client's retry succeeds.  (Not waitLive: the channels held on old
-    # workers share slot numbers with the new workers'.  The app port
-    # reaches the new workers only.)
-    let liveDeadline = getMonoTime() + initDuration(seconds = 10)
-    while true:
-      let st = waitFor statusAll(n)
-      if toSeq(st.values).allIt(it["pid"].getInt notin old and
-                                it["live"].getInt >= f.minChannels):
-        break
-      if getMonoTime() > liveDeadline:
-        result.failures.add "a new worker never held min_channels live channels: " & $st
-        break
-    result.recoverSeconds = epochTime() - signalledAt
-    if result.recoverSeconds >= 1.0 and not underRr:
-      result.failures.add "every new worker held min_channels channels only " &
-        formatFloat(result.recoverSeconds, ffDecimal, 2) & " s after the renewal signal"
+    # The window a renewal opens, as a client meets it.  Until a new worker
+    # holds a live channel, a write reaching it is refused `bcNoChannel` at
+    # once, which an application answers `503` with `Retry-After: 1`.  The
+    # first write goes before the peer starts re-covering, so it is refused.
+    # `waitForWorkers` does not say that the kept old workers have stopped
+    # accepting: one that took the write has a channel, so it is sent again.
+    var first = waitFor appWrite(n.nginx.port, "renewal-first")
+    let firstDeadline = getMonoTime() + initDuration(seconds = 10)
+    while first.json["pid"].getInt in old and getMonoTime() < firstDeadline:
+      first = waitFor appWrite(n.nginx.port, "renewal-first")
+    let refusedAt = getMonoTime()
+    result.refused = first.status == 503 and
+      first.json{"error"}.getStr == "bcNoChannel"
+    result.retryAfter = first.retryAfter
+    let covering = f.coverAfter(coverDelayMs)
+    let recovering = watchRecovery(n, f, old, covering, signalledAt)
+    if result.refused and result.retryAfter > 0:
+      # The client's retry, at the moment its `Retry-After` names, while the
+      # peer re-covers; through every new worker, each of which must take it.
+      let retryAt = refusedAt + initDuration(seconds = result.retryAfter)
+      let wait = (retryAt - getMonoTime()).inMilliseconds
+      if wait >= 0:
+        waitFor sleepAsync(int(wait) + 1)     # rounded up: never early
+      let again = waitFor writeEveryWorker(n, "renewal-retry", old)
+      var seen: seq[string]
+      for pid, a in again:
+        seen.add $pid & ":" & $a.status
+      result.retryAnswers = seen.join(" ")
+      result.retryOk = again.len > 0 and
+        toSeq(again.values).allIt(it.status == 200 and it.json["ok"].getBool)
+    let (seconds, never) = waitFor recovering
+    result.recoverSeconds = seconds
+    if never.len > 0:
+      result.failures.add never
+    if coverDelayMs > 0:
+      # The mutant's run ends with its retry: the rest is the case above.
+      waitFor f.closeAll()
+      return
     for ch in f.chans[before .. ^1]:
       result.renewedSerials.add(
         if ch.conn.serverCertDer == newDer: result.newSerial
@@ -303,7 +401,9 @@ proc show(r: RenewalRun) =
     r.renewedSerials.deduplicate, "; old open past notAfter ", r.oldOpenPastExpiry,
     "; after it: verifying peer ", r.verifyingAfter, ", non-verifying ",
     r.nonVerifyingAfter, " (presented the ", r.nonVerifyingSaw, " certificate)",
-    "; re-covered ", formatFloat(r.recoverSeconds, ffDecimal, 3), " s after the signal"
+    "; re-covered ", formatFloat(r.recoverSeconds, ffDecimal, 3), " s after the signal",
+    "; first write refused ", r.refused, " (Retry-After ", r.retryAfter,
+    "), its retry by worker (pid:status) ", r.retryAnswers
   if r.failures.len > 0:
     echo "    failures: ", r.failures.join("\n      ")
 
@@ -315,17 +415,29 @@ suite "test_boundary_listener_reloads_renewed_certificate":
     check r.renewedSerials.len > 0 and r.renewedSerials.allIt(it == r.newSerial)
     check r.doneOk
     check r.recoverSeconds > 0
+    # Vacuity guard: the window was met, and the refusal named a retry.
+    check r.refused
+    check r.retryAfter == 1
     if underRr:
-      echo "CHECKS_SKIPPED_UNDER_RR 1: new workers hold min_channels channels " &
-        "within 1.0 s of the renewal signal (took ",
-        formatFloat(r.recoverSeconds, ffDecimal, 3), " s)"
+      echo "CHECKS_SKIPPED_UNDER_RR 1: a write refused for want of a channel " &
+        "succeeds on its retry after Retry-After (", r.retryAnswers,
+        "; re-covered ", formatFloat(r.recoverSeconds, ffDecimal, 3), " s)"
     else:
-      check r.recoverSeconds < 1.0
+      check r.retryOk
     check r.afterReloadOk
     check r.lostFailedLogged
     check r.oldOpenPastExpiry == 0
     check r.nonVerifyingAfter == 200 and r.nonVerifyingSaw == "new"
     check r.failures.len == 0
+
+  test "mutant: the re-cover delayed by 2 s":
+    let r = renewalRun(testModule(), rmSignal, coverDelayMs = 2000)
+    r.show
+    check r.refused
+    check r.retryAfter == 1
+    # The falsified property: the retry after Retry-After is refused.
+    check ":503" in r.retryAnswers
+    check not r.retryOk
 
   test "negative control: without the renewal signal the run fails at the old notAfter":
     let r = renewalRun(testModule(), rmNoSignal)

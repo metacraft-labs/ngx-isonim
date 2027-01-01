@@ -138,7 +138,7 @@ test-boundary: build-e2e
     nim c -r --hints:off -o:build/e2e/t_boundary_channel tests/integration/t_boundary_channel.nim
 
 # The workload-certificate renewal of the Boundary listener alone (with its
-# mutant; part of test-e2e): a renewed certificate reaches new
+# mutants; part of test-e2e): a renewed certificate reaches new
 # channels through a reload, and no channel outlives the certificate it was
 # opened on.
 test-boundary-reload: build-e2e

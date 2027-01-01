@@ -13,7 +13,9 @@
 ##   logs when it starts, before any request).
 ## * test_shm_compare_and_set_under_contention: 64 concurrent clients
 ##   increment one value 10,000 times by read and putIf, retrying on
-##   conflict; 200 concurrent incr calls against high 50.
+##   conflict; 200 concurrent incr calls against high 50.  The run is
+##   stopped when it stops progressing (see `contend`), never by a deadline
+##   on the whole run: a busy host makes it slower, not wrong.
 ## * test_shm_eviction_bounds_the_zone: a 64k zone receives ten times its
 ##   size in distinct keys while one key is read between every store and a
 ##   counter is held at 3; then a value one byte over max_value.
@@ -31,7 +33,8 @@
 ##
 ## Each test runs its falsifying mutation (`buildMutant`) as a test of its
 ## own, named "mutant: ...": a per-process table, putIf without its version
-## comparison, eviction from the most-recently-used end, every zone declared
+## comparison, a zone lock never released, a putIf that refuses every
+## update, eviction from the most-recently-used end, every zone declared
 ## noreuse, the old zone marked noreuse while a configuration that may still
 ## fail is read, and a lock of the module's own instead of the slab pool's
 ## mutex.  tests/e2e/test_shm_asan.sh runs the tests without the mutants
@@ -321,19 +324,82 @@ suite "test_shm_zone_is_shared_by_every_worker":
 type Contention = object
   stored, conflicts, putIfCalls: int
   final: int
+  maxStreak: int      ## the most conflicts one client met in a row
+  pingMax: float      ## the control's slowest round trip, in seconds
+  stalled: string     ## why the run was stopped; "" when every client finished
+
+const stallFactor = 100
+  ## K: the run is stalled when no update is stored for K times the slowest
+  ## round trip of the control (`contend`), and for `stallFloor` at least.
+  ## Between two stores at most about five round trips of one client pass:
+  ## after a store, any client's next complete attempt (a `get` that sees
+  ## it, then a `putIf`) either stores or conflicts, and a conflict means
+  ## another store.  The control's round trip goes through one worker of the
+  ## same nginx at the same moment, so 100 leaves a margin of about 20 over
+  ## that bound.  Fixed before any run was measured; a run that needs more
+  ## is a finding, not a reason to raise it.
+
+const stallFloor = 10.0
+  ## The shortest window, in seconds.  The control widens the window only
+  ## when a round trip completes, so a pause of nginx, which holds up the
+  ## control as well, must be shorter than this.  It bounds the time without
+  ## any store, never the run.
+
+const hangMs = 60_000
+  ## A guard against a hang only: how long the control may wait for one
+  ## answer while no client is being watched.
 
 proc contend(n: Nginx; clients, total: int; key: string): Contention =
   ## `clients` keep-alive clients increment `key` `total` times by read and
   ## putIf with the version read, retrying on conflict.  Each increment is
   ## claimed before it is attempted, so exactly `total` succeed.
+  ##
+  ## Whether the run progresses is checked without a deadline on the whole
+  ## run, which measured the host's speed (10,000 increments under ASan on
+  ## a heavily loaded host took more than 300 s, and the same run alone
+  ## passed).  Two checks replace it:
+  ##
+  ## * A stall: no update stored for `stallFactor` times the slowest round
+  ##   trip of a control in the same run (at least `stallFloor`), one client
+  ##   that sends `pid` (no zone, so no lock) over its own keep-alive
+  ##   connection, before and all through the run.  A busy host slows the
+  ##   control with the clients, so the window grows with it.  Only time
+  ##   spent waiting for answers counts: a turn of the event loop that took
+  ##   longer than it was asked to wait counts as the wait alone, so a pause
+  ##   of this process is not taken for a stall.  A lock that is never
+  ##   released stops every store, and so fails, whatever the window.
+  ## * A refusal nothing explains: a client's conflicts in a row (C) never
+  ##   exceed the updates stored meanwhile plus `clients - 1`.  A conflict
+  ##   means the version moved between the client's `get` and its `putIf`,
+  ##   so some store landed in that interval.  One client's intervals do not
+  ##   overlap, so its streak needs as many distinct stores.  Each was
+  ##   answered, and counted in `stored`, or is still in flight, at most one
+  ##   per other client.  So C is derived, not tuned: a putIf refused with
+  ##   no competing store fails at once, whatever the host's load.
   var c: Contention
   var claimed = 0
+  var finished = false
+  var conns: seq[AConn]
   let path = "/shm/get?zone=cas&key=" & key
+  proc stop(why: string) =
+    if c.stalled.len == 0:
+      c.stalled = why
+  proc ping(conn: AConn) {.async.} =
+    let t0 = getMonoTime()
+    let r = await conn.asend("GET", "/shm/pid")
+    doAssert r.status == 200, r.body
+    c.pingMax = max(c.pingMax, (getMonoTime() - t0).inNanoseconds.float / 1e9)
+  proc control(conn: AConn) {.async.} =
+    while not finished and c.stalled.len == 0:
+      await conn.ping()
   proc client(): Future[void] {.async.} =
     let conn = await aconnect(n.port)
-    while claimed < total:
+    conns.add conn
+    while claimed < total and c.stalled.len == 0:
       inc claimed
-      while true:
+      let storedBefore = c.stored
+      var streak = 0
+      while c.stalled.len == 0:
         let g = await conn.asend("GET", path)
         doAssert g.status == 200, g.body
         var version = 0'u64
@@ -350,14 +416,60 @@ proc contend(n: Nginx; clients, total: int; key: string): Contention =
           break
         of "conflict":
           inc c.conflicts
+          inc streak
+          c.maxStreak = max(c.maxStreak, streak)
+          if streak > (c.stored - storedBefore) + clients - 1:
+            stop("a client's putIf was refused " & $streak & " times in a " &
+              "row while " & $(c.stored - storedBefore) & " other updates " &
+              "were stored (at most " & $(clients - 1) & " more in flight)")
         else:
           raise newException(IOError, "unexpected putIf answer: " & p.body)
-    conn.sock.close()
+  # The control's first round trips, before any client starts.
+  let connecting = aconnect(n.port)
+  doAssert waitFor(connecting.withTimeout(hangMs)), "the control never connected"
+  let probe = connecting.read
+  for i in 0 ..< 20:
+    doAssert waitFor(probe.ping().withTimeout(hangMs)), "the control got no answer"
+  let probing = control(probe)
   var futures: seq[Future[void]]
   for i in 0 ..< clients:
     futures.add client()
   let everyone = all(futures)
-  doAssert waitFor(everyone.withTimeout(300_000)), "the clients did not finish"
+  var idle = 0.0              # seconds waited since the last store
+  var storedAt = 0            # `c.stored` when `idle` was last reset
+  while not everyone.finished and c.stalled.len == 0:
+    # A tenth of the shortest window per turn of the event loop at most, so
+    # a stall takes at least ten turns without a store.
+    const turn = stallFloor / 10
+    let t0 = getMonoTime()
+    poll(int(turn * 1000))
+    if probing.failed:
+      raise probing.error
+    if c.stored > storedAt:
+      storedAt = c.stored
+      idle = 0
+      continue
+    idle += min(turn, (getMonoTime() - t0).inNanoseconds.float / 1e9)
+    # Computed after the turn, which may have completed a slow round trip.
+    let window = max(stallFloor, stallFactor.float * c.pingMax)
+    if not everyone.finished and idle > window:
+      stop("no update was stored for " & formatFloat(window, ffDecimal, 3) &
+        " s (the control's slowest round trip took " &
+        formatFloat(c.pingMax, ffDecimal, 4) & " s), after " & $c.stored)
+  finished = true
+  if everyone.failed:
+    raise everyone.error
+  if c.stalled.len > 0:
+    # Clients blocked on a request nginx never answers are abandoned: their
+    # connections are closed, and the nginx is stopped by the caller.
+    for conn in conns:
+      conn.sock.close()
+    probe.sock.close()
+    return c
+  doAssert waitFor(probing.withTimeout(hangMs)), "the control got no answer"
+  probe.sock.close()
+  for conn in conns:
+    conn.sock.close()
   let g = oneShot(n.port, "GET", path)
   c.final = parseInt(g.json["value"].getStr)
   c
@@ -396,25 +508,31 @@ suite "test_shm_compare_and_set_under_contention":
     defer: n.stop()
     let c = contend(n, 64, 10_000, "value")
     echo "    contention: ", c
-    # Vacuity guard: at least 1% of the putIf calls met a conflict.
-    check c.conflicts * 100 >= c.putIfCalls
-    # Negative control: the final value is the number of stored answers.
-    check c.stored == 10_000
-    check c.final == c.stored
-    # 200 concurrent incr calls against high 50.
-    let k = countConcurrently(n, 200, 50)
-    check k.counted.len == 50
-    check k.outOfRange == 150
-    check k.final == 50
-    check sorted(k.counted) == toSeq(1 .. 50)
-    let st = oneShot(n.port, "GET", "/shm/stats?zone=cas")
-    echo "    stats: ", st.json["stats"]
-    check st.json["stats"]["lockWaits"].getInt > 0
-    # Negative control: one client never conflicts.
-    let solo = contend(n, 1, 500, "solo")
-    check solo.conflicts == 0
-    check solo.stored == 500
-    check solo.final == 500
+    # Not `require`: it quits the whole program, skipping `defer`, which
+    # would leave this nginx running.
+    check c.stalled == ""
+    if c.stalled.len == 0:  # the rest needs a finished run
+      # Vacuity guard: at least 1% of the putIf calls met a conflict.
+      check c.conflicts * 100 >= c.putIfCalls
+      # Negative control: the final value is the number of stored answers.
+      check c.stored == 10_000
+      check c.final == c.stored
+      # 200 concurrent incr calls against high 50.
+      let k = countConcurrently(n, 200, 50)
+      check k.counted.len == 50
+      check k.outOfRange == 150
+      check k.final == 50
+      check sorted(k.counted) == toSeq(1 .. 50)
+      let st = oneShot(n.port, "GET", "/shm/stats?zone=cas")
+      echo "    stats: ", st.json["stats"]
+      check st.json["stats"]["lockWaits"].getInt > 0
+      # Negative control: one client never conflicts.
+      let solo = contend(n, 1, 500, "solo")
+      check solo.stalled == ""
+      if solo.stalled.len == 0:
+        check solo.conflicts == 0
+        check solo.stored == 500
+        check solo.final == 500
 
   test "mutant: putIf without its version comparison":
     let module = mutant("putif-no-compare", "src/shm_table.nim",
@@ -424,9 +542,40 @@ suite "test_shm_compare_and_set_under_contention":
     defer: n.stop()
     let c = contend(n, 64, 10_000, "value")
     echo "    contention (mutant): ", c
-    check c.stored == 10_000
-    # The falsified property: updates were lost.
-    check c.final < c.stored
+    check c.stalled == ""
+    if c.stalled.len == 0:  # the rest needs a finished run
+      check c.stored == 10_000
+      # The falsified property: updates were lost.
+      check c.final < c.stored
+
+  test "mutant: the zone's lock never released":
+    let module = mutant("lock-never-released", "src/shm_table.nim",
+      "    zoneUnlock(t.pool)",
+      "    discard t.pool  # MUTANT: the zone's lock is never released")
+    let n = startShm(module, casConf)
+    defer: n.stop()
+    let c = contend(n, 64, 10_000, "value")
+    echo "    contention (mutant): ", c
+    # The falsified property: the clients keep making progress.  The run
+    # is stopped as stalled, long before it would have finished.
+    check c.stalled.startsWith("no update was stored for ")
+    check c.stored < 10_000
+
+  test "mutant: a putIf that refuses every update":
+    let module = mutant("putif-refuses-all", "src/shm_table.nim",
+      "      if current != expected:",
+      "      if true or current != expected:")
+    let n = startShm(module, casConf)
+    defer: n.stop()
+    # Four clients: the bound is then 3 conflicts, met within a few round
+    # trips, long before the stall window would end the run.
+    let c = contend(n, 4, 1000, "value")
+    echo "    contention (mutant): ", c
+    # The falsified property: a putIf is refused only when another update
+    # landed.  Nothing is ever stored, and the first client to meet more
+    # conflicts than `clients - 1` stops the run.
+    check c.stalled.startsWith("a client's putIf was refused ")
+    check c.stored == 0
 
 # ---------------------------------------------------------------------------
 # test_shm_eviction_bounds_the_zone

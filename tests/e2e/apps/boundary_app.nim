@@ -22,6 +22,10 @@
 ##   "pid", "slot"}`, with a `"pad"` of `pad` bytes when `pad` > 0 (a frame
 ##   large enough to stay pending behind a slow peer): `{"ok": true}` or
 ##   `{"ok": false, "error"}`;
+## * `write` (`?tag=`): a `send` answered as an application answers a write
+##   refused for want of a channel: on `bcNoChannel`, `503` with
+##   `Retry-After: 1` and `{"ok": false, "error": "bcNoChannel"}`;
+##   otherwise as `send` (without `pad`);
 ## * `detached` (`?batch=&timeout_ms=`): starts one call (frame as for
 ##   `call`, `n` 1) that outlives the request: the answer comes at once,
 ##   and the call's outcome goes to the error log as `boundary_test:
@@ -111,6 +115,19 @@ proc handleBoundary(ctx: RequestContext): Future[void] {.async.} =
     except BoundaryError as e:
       answer["ok"] = %false
       answer["error"] = %($e.kind)
+  of "write":
+    let frame = $(%*{"kind": "send", "tag": req.queryParam("tag", ""),
+                     "pid": pid, "slot": slot})
+    try:
+      boundarySend(toBytes(frame))
+      answer["ok"] = %true
+    except BoundaryError as e:
+      answer["ok"] = %false
+      answer["error"] = %($e.kind)
+      if e.kind == bcNoChannel:
+        ctx.response.setHeader("Retry-After", "1")
+        ctx.respondJson(503, $answer)
+        return
   else:
     ctx.respondJson(404, $(%*{"error": "unknown operation " & op}))
     return
